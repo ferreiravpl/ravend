@@ -18,7 +18,10 @@ A lens is an extra checklist for a risk area (`profile.risk[].lenses`). `ravend 
 - AuthN/AuthZ on every new endpoint, including admin routes and object ownership checks (IDOR).
 - Input validation at the boundary; no injection (SQL, command, template, header).
 - Secrets only from the secret store; none in code, logs, test fixtures or error messages.
-- Rate limits / abuse paths on login, OTP and other enumerable endpoints.
+- Rate limits / abuse paths on login, OTP and other enumerable endpoints — and only those the story or the architecture lists: a limit or block nobody asked for that can refuse legitimate users (many clients behind one carrier NAT) is a finding asking for a decision.
+- Defensive reactions (reused token revoking a session, lockout, refused forgery) leave a trace — a log with ids only, or a metric — or production cannot tell an attack from a buggy client.
+- Request body size bounded on public endpoints: framework defaults are megabytes, read into memory before any validation or limit.
+- Signed tokens are verified with the published key their `kid` names (key rotation keeps both published); anything derived from a session or grant (access token, link, code) expires no later than it.
 
 ## privacy
 - No personal data in logs, metrics labels, traces or events that do not need it.
