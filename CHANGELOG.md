@@ -2,6 +2,12 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.8
+- Spec: proteção (rate limit, bloqueio) que a história e a arquitetura não pedem vira pergunta ao time, e todo teste que a arquitetura exige vira critério de aceite.
+- Review: lente de segurança cobra rastro de reações defensivas, limite de tamanho do corpo, verificação pelo `kid` e validade derivada que não passa da sessão.
+- Review e testes de API: limites testados no valor exato (máximo passa, máximo+1 falha), fixtures que não escondem a ordem de uma consulta e nada que dependa do relógio real andar.
+- Quarkus: Bean Validation no corpo, header do app checado num filtro antes do corpo, `max-body-size` nos endpoints públicos, transação aberta no caso de uso e relógio de teste parado.
+
 ## 0.6.7
 - Clean code: interface continua certa quando as implementações têm comportamento diferente (porta e adaptador, estratégia, dublê de teste, contrato do framework); vira um record só quando as implementações apenas carregam dados.
 

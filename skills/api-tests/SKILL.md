@@ -20,6 +20,7 @@ Snippets per stack: `ravend:stack-spring` / `ravend:stack-quarkus` references.
 2. The main error path of the AC: validation (400 with the project's error format), not found (404), conflict (409), auth (401/403) when relevant.
 3. Side effects that matter: persisted state (re-fetch via API or repository), emitted events/messages when the AC says so.
 4. Idempotency/pagination/sorting rules when the AC mentions them.
+5. Bounds at the bound: the maximum passes and one over it fails — a value far over the limit still passes when the limit moves. A query that picks one row among several (ORDER BY, filter) is tested with rows that differ only in what decides it; fixtures that give every row the same timestamp hide a wrong order.
 Name the test after the behavior it proves (no AC ids in code; verify.md maps AC → test).
 
 ## Contract check (when an OpenAPI spec exists)
