@@ -43,7 +43,7 @@ def detect(root: Path) -> dict:
             mod["signals"] = [s for s, k in (("testcontainers", "testcontainers"), ("spotless", "spotless"),
                               ("checkstyle", "checkstyle"), ("jacoco", "jacoco"), ("pitest", "pitest"),
                               ("springdoc", "springdoc"), ("smallrye-openapi", "smallrye-openapi"),
-                              ("archunit", "archunit"), ("lombok", "lombok")) if k in text]
+                              ("archunit", "archunit"), ("lombok", "lombok"), ("native", "<id>native</id>")) if k in text]
             is_root_aggregator = "<modules>" in text
             if not is_root_aggregator or rel == Path("."):
                 found.append(mod)
