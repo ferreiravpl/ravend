@@ -293,6 +293,32 @@ class FlowBase(RepoCase):
         return ravend.next_action(self.repo, "s")
 
 
+class AddedComments(FlowBase):
+    def test_lists_each_comment_block_the_change_adds_with_where_it_starts(self):
+        (self.repo / "src" / "Order.java").write_text("class Order {\n    // kept from before\n}\n")
+        sh("git -c user.email=t@t -c user.name=t add -A && git -c user.email=t@t -c user.name=t commit -qm base", self.repo)
+        (self.repo / "src" / "Order.java").write_text(
+            "class Order {\n    // kept from before\n\n    /**\n     * Total of the order.\n     */\n"
+            "    long total() { return 1; }\n    String site = \"http://x\"; // trailing code comment is code\n}\n")
+        (self.repo / "tool.py").write_text("#!/usr/bin/env python3\n# The vendor API rounds half up.\nx = 1\n")
+        (self.repo / "V2.sql").write_text("-- Keeps the old column for the previous app version.\nselect 1;\n")
+        (self.repo / "README.md").write_text("# Title\n")
+        sh("git add -A", self.repo)
+        found = ravend.added_comments(self.repo, "HEAD")
+        self.assertEqual(found, [
+            {"file": "V2.sql", "line": 1, "text": "-- Keeps the old column for the previous app version."},
+            {"file": "src/Order.java", "line": 4, "text": "/** * Total of the order. */"},
+            {"file": "tool.py", "line": 2, "text": "# The vendor API rounds half up."}])
+
+    def test_review_comments_writes_the_list_for_the_reviewer(self):
+        self.write_spec()
+        (self.repo / "src" / "sum.js").write_text("// Adds two numbers.\nexport const sum = (a, b) => a + b;\n")
+        res = self.run_cli("review", "comments", "s")
+        report = (self.data / "specs" / "s" / "comments.md").read_text()
+        self.assertIn("1 comentário", res.stdout)
+        self.assertIn("`src/sum.js:1` — // Adds two numbers.", report)
+
+
 class Flow(FlowBase):
     def test_no_spec_points_to_start_and_one_spec_is_picked_automatically(self):
         self.assertEqual(ravend.next_action(self.repo)["action"], "start")

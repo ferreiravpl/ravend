@@ -15,8 +15,8 @@ from .core import PLUGIN_ROOT, base_branch, data_dir, ensure_dirs, git, load_pro
 from .ci import DEFAULT_WAIT_MINUTES, ci_check, print_ci, record_ci
 from .detection import detect, sibling_repos
 from .diagnostics import doctor, print_doctor
-from .flow import (FlowError, _set_frontmatter, _verify_ok, approve_spec, approved_repos, mark_task_done, next_action,
-                   print_next, record_review, record_verify, set_spec_status, ship_spec, spec_file, status)
+from .flow import (FlowError, _set_frontmatter, _verify_ok, approve_spec, approved_repos, comments_report, mark_task_done,
+                   next_action, print_next, record_review, record_verify, set_spec_status, ship_spec, spec_file, status)
 from .gating import _apps, _http_ok, app_start, app_stop, gate
 from .hooks import _hook_input, hook_post_edit, hook_pre_command, hook_pre_edit, hook_session_start, hook_stop, related_repos
 from .mcp import ROLES, STAGES, integrations, mcp_servers
@@ -136,8 +136,9 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("slug")
     c.add_argument("--uncovered", action="append", default=[], metavar="CRITÉRIO",
                    help="critério sem teste ou com teste fraco (repita para cada um)")
-    c = cmd("review", "registra um review (JSON do reviewer) e gera o review-N.md")
-    c.add_argument("action", choices=["record"])
+    c = cmd("review", "registra um review (JSON do reviewer) e gera o review-N.md; comments lista os comentários "
+                      "que a mudança acrescenta (usado pelo build e pelo review)")
+    c.add_argument("action", choices=["record", "comments"])
     c.add_argument("slug")
     c.add_argument("--file", type=Path, help="arquivo com o JSON, fora do repositório; sem ele, lê da entrada padrão")
 
@@ -213,6 +214,9 @@ def _record(args: argparse.Namespace, root: Path) -> int:
             print(f"[ravend] verificação registrada: gate {entry['gate']}"
                   + (f", {len(entry['uncovered'])} critério(s) sem teste" if entry["uncovered"] else "")
                   + (" — ok" if _verify_ok(entry) else ""))
+        elif args.cmd == "review" and args.action == "comments":
+            path, total = comments_report(root, args.slug)
+            print(f"[ravend] {total} comentário(s) novo(s) na mudança → {path}")
         elif args.cmd == "review":
             if args.file and _inside(args.file, root) and not _inside(args.file, d):
                 raise FlowError("o arquivo do review está dentro do repositório e muda o código que está sendo "

@@ -2,6 +2,9 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.10
+- Comentários: o build e o review recebem do Ravend a lista de todo comentário que a mudança acrescenta; o build apaga e o review bloqueia (P1) cada um que só repete o código ou o nome, inclusive `@return`/`@throws` e rótulos de grupo de teste.
+
 ## 0.6.9
 - Gate fast: em Quarkus/Spring, quando o código principal muda, roda também o menor teste que sobe a aplicação (um bean com dependência faltando só falha no boot).
 - Configurações de IDE (`.idea/`, `.vscode/`) não invalidam mais o verify e o review, nem entram nas áreas de risco.

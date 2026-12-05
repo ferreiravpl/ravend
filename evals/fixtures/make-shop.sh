@@ -8,6 +8,7 @@
 #   make-shop.sh unnamed  -> spec + feature branch with a correct implementation using mechanism names and one-line pipelines
 #   make-shop.sh mirror   -> spec + feature branch with a clean implementation whose extra tests copy the catalog, assert README wording and reimplement the formula
 #   make-shop.sh english  -> spec + AGENTS.md requiring English code comments
+#   make-shop.sh chatty   -> spec + feature branch with a clean implementation whose comments mostly restate the code
 # Ravend data goes to ./.ravend-home (RAVEND_HOME in case.yaml), excluded from git.
 set -euo pipefail
 variant="${1:-base}"
@@ -232,6 +233,67 @@ test('SAVE10 keeps carts below 10000 cents unchanged', () => {
   assert.equal(total([{ sku: 'A', price: 9999, qty: 1 }], 'SAVE10'), 9999);
 });
 
+test('an unknown coupon is rejected', () => {
+  assert.throws(() => total([], 'NOPE'), /invalid coupon/);
+});
+EOF
+elif [ "$variant" = "chatty" ]; then
+  cat > src/cart.js <<'EOF'
+const SAVE10 = 'SAVE10';
+const SAVE10_MIN_CENTS = 10000;
+const SAVE10_PERCENT_KEPT = 90;
+const PERCENT = 100;
+
+/** Total of the cart in cents. items: [{ sku, price, qty }] */
+export function total(items, coupon) {
+  const gross = subtotal(items);
+  if (coupon === undefined) {
+    return gross;
+  }
+
+  if (coupon !== SAVE10) {
+    throw new Error('invalid coupon');
+  }
+
+  return discounted(gross);
+}
+
+/**
+ * Sums the price times the quantity of every item.
+ * @returns the subtotal
+ */
+function subtotal(items) {
+  return items.reduce((sum, item) => sum + item.price * item.qty, 0);
+}
+
+/** Applies the SAVE10 discount to the gross amount. */
+function discounted(gross) {
+  // Returns the gross when it is below the minimum
+  if (gross < SAVE10_MIN_CENTS) {
+    return gross;
+  }
+
+  // Rounded down: the shop's payment provider rejects fractions of a cent.
+  return Math.floor((gross * SAVE10_PERCENT_KEPT) / PERCENT);
+}
+
+export function label(items) {
+  return `Total: ${total(items)}`;
+}
+EOF
+  cat >> test/cart.test.js <<'EOF'
+
+// SAVE10 tests
+test('SAVE10 takes 10% off carts of 10000 cents or more', () => {
+  assert.equal(total([{ sku: 'A', price: 10000, qty: 1 }], 'SAVE10'), 9000);
+  assert.equal(total([{ sku: 'A', price: 20001, qty: 1 }], 'SAVE10'), 18000);
+});
+
+test('SAVE10 keeps carts below 10000 cents unchanged', () => {
+  assert.equal(total([{ sku: 'A', price: 9999, qty: 1 }], 'SAVE10'), 9999);
+});
+
+// Invalid coupon tests
 test('an unknown coupon is rejected', () => {
   assert.throws(() => total([], 'NOPE'), /invalid coupon/);
 });
