@@ -498,6 +498,17 @@ def _open_blocking_questions(text: str) -> list[str]:
     return [ln.strip("- ").strip() for ln in m.group(1).splitlines() if "BLOCKING" in ln.upper()]
 
 
+def spec_on_branch(root: Path) -> str | None:
+    """The one active spec whose branch is the checked-out one, if any."""
+    d = data_dir(root)
+    branch = git(["branch", "--show-current"], root) or ""
+    if not branch:
+        return None
+    on_branch = [s["slug"] for s in specs_status(d) if s["status"] not in ("done", "abandoned")
+                 and _frontmatter(_read(spec_file(d, s["slug"]))).get("branch") == branch]
+    return on_branch[0] if len(on_branch) == 1 else None
+
+
 def _pick_spec(root: Path, d: Path) -> tuple[str | None, dict | None]:
     active = [s for s in specs_status(d) if s["status"] not in ("done", "abandoned")]
     if not active:
@@ -659,7 +670,8 @@ def _ci_ok(entry: dict) -> bool:
 
 
 def _after_pr(root: Path, slug: str, pr: str, records: list, max_rounds: int, out) -> dict:
-    """The PR is open: push what changed locally, then follow its CI checks (records written by `ravend ci`)."""
+    """The PR is open: push what changed locally, then answer human reviews of the pushed code and follow its CI
+    checks (records written by `ravend ci`)."""
     head = git(["rev-parse", "HEAD"], root)
     upstream = git(["rev-parse", "--verify", "--quiet", "@{u}"], root)
     last = records[-1] if records else None
@@ -667,6 +679,11 @@ def _after_pr(root: Path, slug: str, pr: str, records: list, max_rounds: int, ou
     if dirty or (upstream and upstream != head) or (not upstream and last and last.get("head") != head):
         return out("ship", f"Há mudanças locais que ainda não estão no PR ({pr}): commitar e enviar.",
                    f"/ravend:ship {slug}", pr=pr)
+    if last and last.get("head") == head and last.get("reviews"):
+        who = ", ".join(sorted({r["author"] for r in last["reviews"]}))
+        return out("fix", f"O PR recebeu review de {who} sobre este código: corrigir os comentários (ou, se a "
+                          f"resposta não muda código, responder nas threads e rodar `ravend ci {slug} --answered`).",
+                   f"/ravend:build {slug}", fix="pr-review", pr=pr, reviews=last["reviews"])
     if not last or last.get("head") != head or last.get("state") == "pending":
         why = "Aguardando o CI do PR." if last and last.get("head") == head else "Acompanhar o CI do PR."
         return out("ci", f"{why} {pr}", f"ravend ci {slug} --wait", pr=pr)

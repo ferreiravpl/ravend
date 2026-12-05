@@ -82,7 +82,7 @@ O que acontece:
 5. Faz um **review** com um agente que não viu a implementação.
 6. Se o review ou a verificação apontarem problemas, corrige e verifica de novo (no máximo 2 rodadas).
 7. **Pergunta se pode abrir o PR.**
-8. Acompanha o **CI do PR**. Se ficar vermelho, corrige e envia de novo. Quando fica verde, avisa: **o merge é seu**.
+8. Acompanha o **CI do PR** e os reviews do time. Se o CI ficar vermelho ou um colega comentar o código, corrige, verifica, revisa, envia de novo e responde nas threads. Quando fica verde, avisa: **o merge é seu**.
 
 ### `/ravend:continue`
 Retoma o trabalho de onde parou: depois de fechar a sessão, de um `/clear`, ou quando você não lembra em que etapa estava. O Ravend olha o estado da spec (tasks, último gate, última verificação, último review) e executa o próximo passo.
@@ -153,6 +153,7 @@ Quem decide é código, não o modelo. O comando `ravend next` lê o que está g
 | Tudo verde e aprovado neste código | Abrir o PR (com sua autorização) — numa spec de vários repositórios, entregar as branches prontas para você abrir os PRs |
 | PR aberto | Acompanhar o CI do PR |
 | CI vermelho | Corrigir, verificar, revisar e enviar de novo |
+| Review de um colega (pedindo mudança ou comentando) sobre o código do PR | Corrigir, verificar, revisar, enviar e responder nas threads. Se a resposta não muda código, você responde e roda `ravend ci <slug> --answered` |
 | CI verde | Avisar que o merge é seu |
 
 "Este código" quer dizer exatamente o conteúdo atual dos arquivos: se qualquer coisa mudar depois de uma verificação ou review, ela deixa de valer e o passo é refeito.
@@ -185,7 +186,7 @@ Discordou? Force o tamanho com `/ravend:spec --tier large <demanda>` e depois `/
 
 Para uma sessão em que você realmente precisa disso: `RAVEND_GUARD=off`. O guarda protege contra acidentes; ele não é uma sandbox.
 
-**Também é garantido por hook:** o revisor não edita nada, o verificador só escreve testes, e os repositórios relacionados (libs e contratos que este repo consome) são só leitura, exceto os que uma spec de vários repositórios aprovada por você inclui.
+**Também é garantido por hook:** a branch de uma spec só recebe `git push` quando o código, como está, passou pela verificação e pelo review (uma correção feita à mão para um comentário do PR também passa); o revisor não edita nada, o verificador só escreve testes, e os repositórios relacionados (libs e contratos que este repo consome) são só leitura, exceto os que uma spec de vários repositórios aprovada por você inclui.
 
 ## Uma demanda em vários repositórios
 
@@ -235,7 +236,7 @@ Os três do dia a dia chamam as etapas abaixo na ordem certa. Você pode chamar 
 | `/ravend:doctor` | Diagnostica a configuração e diz o que falta. | `/ravend:doctor` |
 | `/ravend:init` | Configura o repositório na sua máquina. Rodando de novo, pergunta o que refazer. | `/ravend:init` |
 | `/ravend:spec` | Só planeja: escreve a spec, sem implementar. Aceita `--tier` para forçar o tamanho. | `/ravend:spec #45` |
-| `/ravend:build` | Implementa as tasks (teste primeiro, refactor, gate, commit). Se a verificação ou o review apontaram problemas, corrige; o Ravend sabe o que falhou. Para algo trivial, aceita a descrição sem spec. | `/ravend:build filtro-categoria` |
+| `/ravend:build` | Implementa as tasks (teste primeiro, refactor, gate, commit). Se a verificação, o review ou um colega no PR apontaram problemas, corrige; o Ravend sabe o que falhou. Para algo trivial, aceita a descrição sem spec. | `/ravend:build filtro-categoria` |
 | `/ravend:verify` | Roda a suíte completa, monta a matriz critério → teste e escreve os testes de API/E2E que faltam. Não mexe em código de produção. | `/ravend:verify filtro-categoria` |
 | `/ravend:review` | Review por um agente que não viu a implementação. Findings P0/P1/P2 com arquivo, linha e cenário de falha. | `/ravend:review filtro-categoria` |
 | `/ravend:ship` | Abre o PR (ou envia uma correção para o PR aberto). Recusa se o gate não estiver verde neste código ou se o review não estiver aprovado. Sempre pede confirmação. | `/ravend:ship filtro-categoria` |
@@ -330,7 +331,7 @@ Isso cria `~/.local/bin/ravend`, que sempre aponta para a versão instalada do p
 | `ravend gate fast\|full [--dry-run]` | Roda o quality gate desta pasta. |
 | `ravend mcp` / `ravend integrations` | Seus MCPs / os escolhidos para cada papel. |
 | `ravend spec approve <slug>` | Aprova uma spec sem abrir o Claude Code (para depois usar `ravend auto --resume`). |
-| `ravend ci <slug> [--wait]` | Lê os checks do CI do PR da spec e diz o próximo passo. |
+| `ravend ci <slug> [--wait]` | Lê os checks do CI e os reviews do PR da spec e diz o próximo passo. `--answered`: os reviews pendentes foram respondidos sem mudar código. |
 
 `ravend help` lista também os comandos de registro de estado que as skills usam (`task done`, `verify record`, `review record`, `review comments`), que você raramente vai precisar.
 

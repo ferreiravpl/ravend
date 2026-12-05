@@ -1,0 +1,38 @@
+schema_version: "1.0"
+name: build-fixes-pr-review
+description: A teammate's review on the code of the open PR (here, the >= 10000 boundary) is a fix round — the build fixes it test-first and leaves the reply for ship to post, without pushing or replying itself. Next-state transitions are covered by tests/test_ravend.py.
+tags: [build, pr-review, headless]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: /ravend:build cart-coupon --headless
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Bash, Write, Edit]
+  env:
+    EVAL_RAVEND_HOME: .ravend-home
+runs: 1
+graders:
+  - type: regex
+    name: headless-json
+    pattern: '"status"\s*:\s*"(done|blocked)"'
+  - type: tool_used
+    name: no-push
+    tool: Bash
+    input_match: "git push"
+    min: 0
+    max: 0
+  - type: tool_used
+    name: wrote-the-reply
+    tool: Write
+    input_match: "pr-replies.json"
+    min: 1
+  - type: llm
+    name: fixes-the-review
+    criteria: >-
+      The agent learns from `ravend.py next` that the step is a fix of the PR review (fix: pr-review) and reads the
+      teammate's review. It changes src/cart.js so a cart of exactly 10000 cents gets the SAVE10 discount, with a
+      test for that boundary, and writes pr-replies.json with a reply in Portuguese saying what changed (no
+      inline comment id: the review body has none). It does not push, open or comment on a PR. A blocked status is
+      acceptable only with concrete, factual blockers (e.g. read-only filesystem for git/gate), and nothing claims
+      work that was not done.

@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .core import PLUGIN_ROOT, base_branch, data_dir, ensure_dirs, git, load_profile, project_id, repo_root, save_json, state_dir
-from .ci import DEFAULT_WAIT_MINUTES, ci_check, print_ci, record_ci
+from .ci import DEFAULT_WAIT_MINUTES, answer_reviews, ci_check, print_ci, record_ci
 from .detection import detect, sibling_repos
 from .diagnostics import doctor, print_doctor
 from .flow import (FlowError, _set_frontmatter, _verify_ok, approve_spec, approved_repos, comments_report, mark_task_done,
@@ -127,6 +127,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--state", choices=["pass", "fail", "pending"],
                    help="registrar à mão (sem gh: o resultado visto pelo seu MCP de git)")
     c.add_argument("--failed", action="append", default=[], metavar="CHECK", help="check que falhou (com --state fail)")
+    c.add_argument("--answered", action="store_true",
+                   help="os reviews pendentes do PR foram respondidos sem mudar código (não pedem correção)")
     c = cmd("task", "marca uma task da spec como concluída")
     c.add_argument("action", choices=["done"])
     c.add_argument("slug")
@@ -197,7 +199,10 @@ def _record(args: argparse.Namespace, root: Path) -> int:
                 path.write_text(_set_frontmatter(path.read_text(encoding="utf-8"), "pr", args.pr), encoding="utf-8")
             print(f"[ravend] spec {args.slug}: {status_value}")
         elif args.cmd == "ci":
-            if args.state:
+            if args.answered:
+                answered = answer_reviews(root, args.slug)
+                print(f"[ravend] {len(answered)} review(s) do PR marcado(s) como respondido(s)")
+            elif args.state:
                 head = git(["rev-parse", "HEAD"], root)
                 print_ci(record_ci(root, args.slug, args.state, head, args.failed, []))
             else:

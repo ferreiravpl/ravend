@@ -111,7 +111,7 @@ class Runner:
         return False
 
     def allowed_tools(self, stage: str = "build") -> list[str]:
-        role_stage = {"fix-verify": "build", "fix-review": "build"}.get(stage, stage)
+        role_stage = {"fix-verify": "build", "fix-review": "build", "fix-pr-review": "build"}.get(stage, stage)
         tools = ["Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "Skill", "Agent", "TodoWrite",
                  "Bash(git *)", f"Bash(python3 {ravend.PLUGIN_ROOT}/scripts/ravend.py *)",
                  f"Bash(python3 \"{ravend.PLUGIN_ROOT}/scripts/ravend.py\" *)", "Bash(mkdir *)"]
@@ -124,6 +124,8 @@ class Runner:
         tools += (self.profile.get("headless") or {}).get("allowed_tools", [])
         if role_stage == "ship":
             tools.append("Bash(gh *)")
+        if stage == "fix-pr-review":  # reads the review comments; the replies go out with the push, in ship
+            tools += ["Bash(gh pr view *)", "Bash(gh api repos/*/pulls/*/comments*)"]
         return list(dict.fromkeys(tools))
 
     def claude(self, stage: str, prompt: str, schema: dict) -> dict:

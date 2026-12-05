@@ -130,7 +130,7 @@ flowchart TD
   F -->|"2 rodadas ou o mesmo P0/P1"| H{{"Para e chama você"}}
   R -->|"aprovado"| P{{"Você autoriza o PR"}}
   P --> C["CI do PR<br/>ravend ci lê os checks"]
-  C -->|"vermelho"| F
+  C -->|"vermelho ou review de um colega"| F
   C -->|"verde"| M{{"O merge é seu"}}
 ```
 
@@ -157,6 +157,7 @@ O que `next_action` lê, nesta ordem:
 | Último review com P0/P1 | `fix` (`review`), ou `human` se repetiu os mesmos P0/P1 ou passou do limite |
 | Tudo verde e aprovado neste código | `ship` (multi-repo: `handoff`) |
 | `status: shipped`, árvore suja ou commits fora do PR | `ship` (só envia) |
+| `status: shipped`, review de outra pessoa (`CHANGES_REQUESTED` ou `COMMENTED`) sobre o HEAD do PR, não respondido | `fix` (`pr-review`, com `reviews`) |
 | `status: shipped`, sem CI registrado para o HEAD ou CI pendente | `ci` |
 | CI vermelho | `fix` (`ci`, com `logs`) ou `human` após o limite |
 | CI verde / PR mergeado | `merge` (humano) / `done` |
@@ -173,7 +174,7 @@ O que `next_action` lê, nesta ordem:
 | `ravend review record <slug> --file <json>` (ou JSON na entrada) | `state.json → reviews[]` e `review-N.md`; o veredito é derivado (qualquer P0/P1 = `CHANGES_REQUESTED`); recusa `--file` dentro do repositório e, em spec multi-repo, repo fora da branch da spec |
 | `ravend spec approve <slug>` | status `approved` e uma entrada em `state.json → approvals` (a única aprovação que vale para área de risco e para spec multi-repo, com `repos`: os `project_id` aprovados) |
 | `ravend spec shipped <slug> --pr URL` | status `shipped` e o link do PR; daí em diante o `next` acompanha o CI |
-| `ravend ci <slug> [--wait N]` | `state.json → ci[]` por commit (`pass`/`fail`/`pending`, checks que falharam, trecho dos logs em `runs/ci-*`); com o PR mergeado, a spec vira `done`. Sem `gh`: `--state pass\|fail\|pending` |
+| `ravend ci <slug> [--wait N]` | `state.json → ci[]` por commit (`pass`/`fail`/`pending`, checks que falharam, trecho dos logs em `runs/ci-*`); com o PR mergeado, a spec vira `done`. Também grava em `reviews` os reviews pendentes: de quem não é o autor do PR, sobre o HEAD, pedindo mudança ou comentando (um review de um commit anterior já foi respondido pelo push seguinte). Sem `gh`: `--state pass\|fail\|pending`. `--answered`: move os pendentes para `state.json → reviews_answered` (respondidos sem mudar código) |
 | `ravend spec done\|abandon <slug>` | fecha a spec à mão |
 
 O limite de rodadas vem de `profile.flow.max_fix_rounds` (padrão 2), contado separadamente para verify, review e CI.
@@ -213,11 +214,11 @@ Passos com `needs_app` sobem a aplicação (`profile.app`), esperam o healthchec
 - **O gate full é rodado pelo script** depois do verify, e o próprio script registra a verificação. O modelo não consegue declarar verde.
 - **Review:** se a skill não conseguiu registrar o review neste código, o runner registra, reaproveitando o JSON completo do reviewer quando a skill chegou a guardá-lo.
 - **Etapa que não muda o estado** (mesma ação e mensagem duas vezes) → para com saída 3, em vez de entrar em loop.
-- **Depois do PR** (`--pr`): o script acompanha o CI com `ci_check` (até `profile.ci.wait_minutes`, padrão 30), sem o modelo. Vermelho → rodada de `fix` (com os logs), verify, review e ship de novo; verde → sai com 0 esperando o merge.
+- **Depois do PR** (`--pr`): o script acompanha o CI com `ci_check` (até `profile.ci.wait_minutes`, padrão 30), sem o modelo. Vermelho → rodada de `fix` (com os logs), verify, review e ship de novo; review de um colega → rodada `fix-pr-review` (lê os comentários, corrige e escreve as respostas em `specs/<slug>/pr-replies.json`, que o ship publica depois do push); verde → sai com 0 esperando o merge.
 - **Repos relacionados:** passados com `--add-dir`; o hook mantém só leitura.
 - **Spec multi-repo:** recusada com saída 2 (precisaria de um worktree por repo); o caminho é o interativo.
 - **Skills da mesma versão do runtime:** se o checkout em execução não é o plugin instalado, passa `--plugin-dir` com ele.
-- **Permissões por etapa** (`--allowedTools`): ferramentas base, `ravend.py`, cada comando do gate/app (o texto fixo até o primeiro placeholder, mais argumentos: `npx eslint {files}` libera `npx eslint *`, nunca `npx *`), os MCPs escolhidos só nas etapas do papel, `mcp__playwright` no verify se não houver MCP de navegador, `gh` só no ship.
+- **Permissões por etapa** (`--allowedTools`): ferramentas base, `ravend.py`, cada comando do gate/app (o texto fixo até o primeiro placeholder, mais argumentos: `npx eslint {files}` libera `npx eslint *`, nunca `npx *`), os MCPs escolhidos só nas etapas do papel, `mcp__playwright` no verify se não houver MCP de navegador, `gh` só no ship (no `fix-pr-review`, só `gh pr view` e a leitura dos comentários do PR).
 - **MCPs de escopo local** ficam registrados pelo caminho da pasta principal; o runner os copia para um arquivo temporário (0600, apagado no fim) e passa com `--mcp-config`.
 - Saídas: `0` concluído ou pausado de propósito · `1` erro inesperado · `2` configuração · `3` precisa de você.
 
@@ -255,10 +256,10 @@ Prós: vários devs no mesmo repo sem conflito nem lixo no git; cada um com seus
 | `gating.py` | Quality gate e ciclo de vida da app | `resolve_step`, `run_cmd`, `failure_excerpt`, `gate`, `app_start`, `app_owner`, `app_stop` |
 | `mcp.py` | MCPs do dev, papéis, permissões por etapa | `ROLES`, `mcp_servers`, `integrations`, `integration_tools`, `local_mcp_config` |
 | `detection.py` | Detecção de stacks (incl. Terraform, Helm), workflows de CI e repos irmãos para o `init` | `detect`, `ci_workflows`, `workflow_runs`, `sibling_repos` |
-| `flow.py` | Specs (incluindo multi-repo), máquina de estados, áreas de risco e registros | `next_action`, `spec_repos`, `task_meta`, `approved_repos`, `spec_fingerprints`, `risk_hits`, `approve_spec`, `ship_spec`, `mark_task_done`, `record_verify`, `record_review`, `added_comments`, `comments_report`, `set_spec_status`, `status` |
-| `ci.py` | CI do PR depois do ship (via `gh`) | `ci_check`, `classify`, `record_ci` |
+| `flow.py` | Specs (incluindo multi-repo), máquina de estados, áreas de risco e registros | `next_action`, `spec_on_branch`, `spec_repos`, `task_meta`, `approved_repos`, `spec_fingerprints`, `risk_hits`, `approve_spec`, `ship_spec`, `mark_task_done`, `record_verify`, `record_review`, `added_comments`, `comments_report`, `set_spec_status`, `status` |
+| `ci.py` | CI do PR depois do ship (via `gh`) | `ci_check`, `classify`, `pending_reviews`, `answer_reviews`, `record_ci` |
 | `diagnostics.py` | `ravend doctor`, incluindo gate × CI e native, e a checagem de versão publicada | `doctor`, `print_doctor`, `ci_drift`, `native_gap`, `available_update`, `changes_since` |
-| `hooks.py` | Os hooks e o guarda de comandos | `hook_session_start`, `hook_pre_edit`, `hook_pre_command`, `command_denial`, `related_repos`, `hook_post_edit`, `hook_stop` |
+| `hooks.py` | Os hooks e o guarda de comandos | `hook_session_start`, `hook_pre_edit`, `hook_pre_command`, `command_denial`, `push_denial`, `related_repos`, `hook_post_edit`, `hook_stop` |
 | `cli.py` | `argparse` (ajuda em pt-BR) e despacho; `hook` e `auto` são roteados antes do parse | `build_parser`, `main`, `install_cli` |
 
 `import ravend_lib` expõe todos os nomes de todos os módulos num namespace só, usado pelo `ravend_auto.py` e pelos testes.
@@ -277,6 +278,8 @@ Prós: vários devs no mesmo repo sem conflito nem lixo no git; cada um com seus
 | PR só com tudo verde e aprovado neste código | a skill consulta o `next` (prompt) | código (só chama o ship quando `next` = `ship`) | skill `ship` · `Runner._run` |
 | Área de risco exige aprovação humana e review com as lentes | decisão em código (`next`); as lentes que o reviewer diz ter checado são prompt | idem | `flow.risk_hits` · `next_action` |
 | CI do PR acompanhado; vermelho vira rodada de correção | decisão em código; a leitura é `ravend ci` | código | `ci.ci_check` · `_after_pr` |
+| Review de um colega no código do PR vira rodada de correção; as respostas nas threads | decisão em código; ler, corrigir e responder é prompt | idem | `ci.pending_reviews` · `_after_pr` · skills `build` e `ship` |
+| Branch de uma spec só recebe push com verify e review deste código | código (hook) | código (hook) | `hooks.push_denial` |
 | Infra real, deploy, merge e segredos nunca pelo agente | código (hook) | código (hook) | `hooks.hook_pre_command` |
 | Repos relacionados só leitura | código (hook) | código (hook) | `hooks.hook_pre_edit` |
 | Spec multi-repo: só os repos aprovados são editáveis; gate, profile e arquivos protegidos de cada um | código (hook + `next`) | recusada | `flow.approved_repos` · `hooks._edit_context` · `hooks.hook_stop` |
@@ -291,9 +294,9 @@ Prós: vários devs no mesmo repo sem conflito nem lixo no git; cada um com seus
 
 ## Testes e evals
 
-**Testes do runtime** (`tests/`, `unittest`, 86 testes, ~55 s). Criam repositórios git reais em pastas temporárias e rodam a CLI de verdade. O `ravend auto` é testado com um `claude` falso no PATH que imita os efeitos das skills (escreve a spec, marca tasks com `task done`, corrige arquivos), então o loop inteiro roda sem chamar a API.
+**Testes do runtime** (`tests/`, `unittest`, 90 testes, ~55 s). Criam repositórios git reais em pastas temporárias e rodam a CLI de verdade. O `ravend auto` é testado com um `claude` falso no PATH que imita os efeitos das skills (escreve a spec, marca tasks com `task done`, corrige arquivos), então o loop inteiro roda sem chamar a API.
 
-Cobrem: identidade, placeholders e gate (com o teste que sobe a aplicação); configurações de IDE fora do fingerprint; tasks quebradas em várias linhas; comentários acrescentados pelo diff; hooks; descoberta de MCP sem segredos; papéis por etapa; estado por worktree e locks; app disputada entre pastas; comando `ravend`; o ciclo completo da máquina de estados (aprovar, tasks, verify recusado sem gate, fix, review derivado, ship, done); escalação por finding repetido; escolha de spec pela branch; `doctor`, gate × CI e native; áreas de risco (aprovação e lentes); CI depois do PR com um `gh` falso (pendente, vermelho com log, correção enviada, verde, mergeado, registro manual); guarda de comandos e de edição por agente; repos relacionados; spec multi-repo (repos e tasks, validação, ordem por `deps`, aprovação presa aos repos, registros por repo e migração dos antigos, risco por repo, `handoff`, hooks por repo, Stop em vários repos, recusa no `ravend auto`); detecção de Terraform, Helm, workflows e repos irmãos; e o `ravend auto` (pronto para PR, `--pr` até o CI verde, CI vermelho corrigido, pausa e resume, trivial, rodada de review, finding repetido, gate refeito pelo script, limite de rodadas, permissões estreitas, lock de pasta, MCP local no worktree).
+Cobrem: identidade, placeholders e gate (com o teste que sobe a aplicação); configurações de IDE fora do fingerprint; tasks quebradas em várias linhas; comentários acrescentados pelo diff; hooks; descoberta de MCP sem segredos; papéis por etapa; estado por worktree e locks; app disputada entre pastas; comando `ravend`; o ciclo completo da máquina de estados (aprovar, tasks, verify recusado sem gate, fix, review derivado, ship, done); escalação por finding repetido; escolha de spec pela branch; `doctor`, gate × CI e native; áreas de risco (aprovação e lentes); CI depois do PR com um `gh` falso (pendente, vermelho com log, correção enviada, verde, mergeado, registro manual, review de um colega corrigido ou respondido); push da branch da spec antes de verify e review; guarda de comandos e de edição por agente; repos relacionados; spec multi-repo (repos e tasks, validação, ordem por `deps`, aprovação presa aos repos, registros por repo e migração dos antigos, risco por repo, `handoff`, hooks por repo, Stop em vários repos, recusa no `ravend auto`); detecção de Terraform, Helm, workflows e repos irmãos; e o `ravend auto` (pronto para PR, `--pr` até o CI verde, CI vermelho corrigido, pausa e resume, trivial, rodada de review, finding repetido, gate refeito pelo script, limite de rodadas, permissões estreitas, lock de pasta, MCP local no worktree).
 
 **Evals** (`evals/`, `claude plugin eval`). Medem o comportamento do modelo com as skills no repositório de exemplo "shop" (Node, sem dependências). No sandbox dos evals o Bash não grava arquivos, então os registros do runtime falham e as skills usam o plano B (gravar o arquivo com a ferramenta Write).
 
@@ -302,6 +305,7 @@ Cobrem: identidade, placeholders e gate (com o teste que sobe a aplicação); co
 | `spec-tier-trivial` | Mudança trivial não gera spec. |
 | `spec-tier-large` | Demanda grande gera spec large com Given/When/Then, design e tasks, sem perguntas no headless e sem gravar no repo. |
 | `build-tdd-gate` | Build escreve teste primeiro, roda o gate e responde o JSON do headless. |
+| `build-fixes-pr-review` | Um review de um colega no código do PR vira correção com teste da borda e a resposta em `pr-replies.json`, sem push nem resposta no PR. |
 | `review-catches-boundary-bug` | O reviewer pega um bug de limite que a suíte verde não pega. |
 | `review-flags-maintainability` | O reviewer bloqueia (P1) uma escada de if/else, um método `void` que altera o argumento e comentários que citam o processo, mesmo com a suíte verde. |
 | `review-flags-dense-code` | O reviewer bloqueia código correto e de complexidade baixa, mas ilegível: ternários decidindo o fluxo, pares atravessando um pipeline, números mágicos e teste-tabela feito de tuplas. |
