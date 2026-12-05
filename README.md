@@ -332,7 +332,7 @@ Isso cria `~/.local/bin/ravend`, que sempre aponta para a versão instalada do p
 | `ravend spec approve <slug>` | Aprova uma spec sem abrir o Claude Code (para depois usar `ravend auto --resume`). |
 | `ravend ci <slug> [--wait]` | Lê os checks do CI do PR da spec e diz o próximo passo. |
 
-`ravend help` lista também os comandos de registro de estado que as skills usam (`task done`, `verify record`, `review record`), que você raramente vai precisar.
+`ravend help` lista também os comandos de registro de estado que as skills usam (`task done`, `verify record`, `review record`, `review comments`), que você raramente vai precisar.
 
 ---
 

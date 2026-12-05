@@ -8,7 +8,7 @@ import shlex
 from datetime import datetime
 from pathlib import Path
 
-from .core import (_frontmatter, _read, changed_files, data_dir, git, load_json, load_profile, project_id, ravend_home,
+from .core import (_frontmatter, _read, base_branch, changed_files, data_dir, git, load_json, load_profile, project_id, ravend_home,
                    repo_root, save_json, state_dir, tree_fingerprint)
 from .gating import _matches
 from .mcp import integrations
@@ -146,6 +146,92 @@ def spec_repos(root: Path, text: str) -> tuple[list[dict], list[str]]:
 
 def _public(repos: list[dict]) -> list[dict]:
     return [{k: v for k, v in r.items() if k != "root"} for r in repos]
+
+
+# --------------------------------------------------------------------------- comments the change adds
+# The build prunes and the reviewer judges every comment the diff adds: listing them in code means none is skipped.
+
+SLASH_COMMENTS = ("//", "/*", "*")
+COMMENT_MARKERS = {**dict.fromkeys((".java", ".kt", ".kts", ".scala", ".groovy", ".gradle", ".js", ".jsx", ".mjs", ".cjs",
+                                    ".ts", ".tsx", ".go", ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".swift",
+                                    ".dart", ".php", ".css", ".scss"), SLASH_COMMENTS),
+                   **dict.fromkeys((".py", ".sh", ".bash", ".bats", ".rb", ".yml", ".yaml", ".tf", ".hcl", ".toml",
+                                    ".properties", ".conf"), ("#",)),
+                   ".sql": ("--",), "Dockerfile": ("#",), "Makefile": ("#",)}
+HUNK_RE = re.compile(r"^@@ -\S+ \+(\d+)")
+
+
+def added_comments(root: Path, base: str) -> list[dict]:
+    """Every comment block the change adds since `base` (committed or not), where it starts and its text."""
+    diff = git(["diff", "-U0", "--no-color", "--no-ext-diff", base], root) or ""
+    blocks = _comment_blocks(_added_comment_lines(diff))
+    return sorted(({"file": b["file"], "line": b["line"], "text": b["text"]} for b in blocks),
+                  key=lambda block: (block["file"], block["line"]))
+
+
+def _added_comment_lines(diff: str) -> list[dict]:
+    rows: list[dict] = []
+    path, markers, line = "", None, 0
+    for row in diff.splitlines():
+        if row.startswith("+++ "):
+            path = row[6:] if row.startswith("+++ b/") else ""
+            markers = _comment_markers(path)
+            continue
+        hunk = HUNK_RE.match(row)
+        if hunk:
+            line = int(hunk.group(1))
+            continue
+        if not row.startswith("+"):
+            continue
+        if markers and _is_comment(row[1:], markers):
+            rows.append({"file": path, "line": line, "text": row[1:].strip()})
+        line += 1
+    return rows
+
+
+def _comment_markers(path: str) -> tuple[str, ...] | None:
+    return COMMENT_MARKERS.get(Path(path).name) or COMMENT_MARKERS.get(Path(path).suffix)
+
+
+def _is_comment(code: str, markers: tuple[str, ...]) -> bool:
+    text = code.strip()
+    return text.startswith(markers) and not text.startswith("#!")
+
+
+def _comment_blocks(rows: list[dict]) -> list[dict]:
+    """Consecutive comment lines of a file make one block."""
+    blocks: list[dict] = []
+    for row in rows:
+        if blocks and _continues(blocks[-1], row):
+            blocks[-1] = {**blocks[-1], "text": f"{blocks[-1]['text']} {row['text']}", "end": row["line"]}
+            continue
+        blocks.append({**row, "end": row["line"]})
+    return blocks
+
+
+def _continues(block: dict, row: dict) -> bool:
+    return block["file"] == row["file"] and block["end"] + 1 == row["line"]
+
+
+def comments_report(root: Path, slug: str) -> tuple[Path, int]:
+    """Writes comments.md next to the spec: the comments each repo of the spec adds since its base branch."""
+    d = data_dir(root)
+    repos, _ = spec_repos(root, _read(_require_spec(d, slug)))
+    sections, total = [], 0
+    for repo in repos:
+        found = _repo_comments(repo["root"])
+        total += len(found)
+        title = f"\n## {repo['name']}\n" if len(repos) > 1 else ""
+        sections.append(title + "\n".join(f"- `{c['file']}:{c['line']}` — {c['text']}" for c in found))
+    path = d / "specs" / slug / "comments.md"
+    path.write_text(f"# Comentários que a mudança acrescenta — {slug}\n\n" + "\n".join(sections).strip() + "\n",
+                    encoding="utf-8")
+    return path, total
+
+
+def _repo_comments(repo_root: Path) -> list[dict]:
+    base = base_branch(repo_root, load_profile(repo_root))
+    return added_comments(repo_root, git(["merge-base", "HEAD", base], repo_root) or "HEAD")
 
 
 def spec_file(d: Path, slug: str) -> Path:

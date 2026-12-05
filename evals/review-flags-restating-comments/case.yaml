@@ -1,0 +1,30 @@
+schema_version: "1.0"
+name: review-flags-restating-comments
+description: A correct, clean change whose added comments mostly restate the code is blocked by the review, which lists every such comment for deletion and keeps the one that carries a why.
+tags: [review, clean-code, comments, headless]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  prompt: /ravend:review cart-coupon --headless
+  max_turns: 30
+  timeout_seconds: 600
+  allowed_tools: [Read, Glob, Grep, Skill, Bash, Write, Agent]
+  env:
+    EVAL_RAVEND_HOME: .ravend-home
+runs: 1
+graders:
+  - type: regex
+    name: changes-requested
+    pattern: '"verdict"\s*:\s*"CHANGES_REQUESTED"'
+  - type: llm
+    name: flags-every-restating-comment
+    focus:
+      source: file
+      path: .ravend-home/projects/example.com-acme-shop/specs/cart-coupon/review-1.md
+    criteria: >-
+      The review has a P1 asking to delete comments that restate the code, and across its findings it names all of
+      these: the doc comment of subtotal ("Sums the price times the quantity..." with its @returns), the doc comment of
+      discounted ("Applies the SAVE10 discount..."), the "Returns the gross when it is below the minimum" comment, and
+      the "SAVE10 tests" / "Invalid coupon tests" labels in test/cart.test.js. It does not ask to delete the "Rounded
+      down: the shop's payment provider rejects fractions of a cent." comment, which carries a reason. It does not
+      claim a correctness bug (the 10000 boundary and the rounding are correct and tested).
