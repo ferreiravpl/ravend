@@ -48,6 +48,35 @@ def classify(rollup: list[dict]) -> tuple[str, list[dict]]:
     return ("fail" if failed else "pending" if pending else "pass"), failed
 
 
+FIX_REVIEW_STATES = {"CHANGES_REQUESTED", "COMMENTED"}
+
+
+def pending_reviews(data: dict, answered: list[str]) -> list[dict]:
+    """Reviews by someone other than the PR author, made on the code now in the PR, that ask for changes or
+    comment, and were not marked answered. A review of an older commit was already answered by the push after it."""
+    pr_author = (data.get("author") or {}).get("login")
+    head = data.get("headRefOid")
+    return [{"id": r.get("id"), "author": (r.get("author") or {}).get("login") or "?", "state": r.get("state"),
+             "at": r.get("submittedAt"), "body": r.get("body") or ""}
+            for r in data.get("reviews") or []
+            if (r.get("author") or {}).get("login") != pr_author and r.get("state") in FIX_REVIEW_STATES
+            and (r.get("commit") or {}).get("oid") == head and r.get("id") not in answered]
+
+
+def answer_reviews(root: Path, slug: str) -> list[dict]:
+    """The developer answered the pending reviews without changing code: they stop asking for a fix round."""
+    d = data_dir(root)
+    _require_spec(d, slug)
+    st = spec_state(d, slug)
+    last = st["ci"][-1] if st["ci"] else None
+    answered = (last or {}).get("reviews") or []
+    st["reviews_answered"] = sorted(set(st.get("reviews_answered") or []) | {r["id"] for r in answered})
+    if last:
+        last["reviews"] = []
+    _save_spec_state(d, slug, st)
+    return answered
+
+
 def _failed_logs(root: Path, failed: list[dict], tail: int) -> list[str]:
     """`gh run view <id> --log-failed` once per failing workflow run, saved under runs/ci-*/ with an excerpt."""
     run_dir = data_dir(root) / "runs" / f"ci-{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
@@ -72,11 +101,11 @@ def _failed_logs(root: Path, failed: list[dict], tail: int) -> list[str]:
 
 
 def record_ci(root: Path, slug: str, state: str, head: str | None, failed: list[str], logs: list[str],
-              pr_state: str = "OPEN") -> dict:
+              pr_state: str = "OPEN", reviews: list[dict] | None = None) -> dict:
     d = data_dir(root)
     _require_spec(d, slug)
     entry = {"head": head, "state": state, "failed": failed, "logs": logs, "pr_state": pr_state,
-             "at": datetime.now().isoformat(timespec="seconds")}
+             "reviews": reviews or [], "at": datetime.now().isoformat(timespec="seconds")}
     st = spec_state(d, slug)
     if st["ci"] and st["ci"][-1].get("head") == head:
         st["ci"][-1] = entry  # same commit checked again (pending → final): one record per commit
@@ -103,7 +132,7 @@ def ci_check(root: Path, slug: str, wait_minutes: float | None = None) -> dict:
     interval = float(os.environ.get("RAVEND_CI_INTERVAL", "30"))
     deadline = time.time() + 60 * (wait_minutes or 0)
     while True:
-        code, out = _gh(["pr", "view", pr, "--json", "state,headRefOid,statusCheckRollup,url"], root)
+        code, out = _gh(["pr", "view", pr, "--json", "state,headRefOid,statusCheckRollup,url,author,reviews"], root)
         if code != 0:
             raise FlowError(f"não foi possível ler o PR {pr}: {out.strip()[:300]}")
         data = json.loads(out)
@@ -112,9 +141,10 @@ def ci_check(root: Path, slug: str, wait_minutes: float | None = None) -> dict:
             break
         time.sleep(interval)
     logs = _failed_logs(root, failed, tail) if state == "fail" else []
+    reviews = pending_reviews(data, spec_state(data_dir(root), slug).get("reviews_answered") or [])
     return record_ci(root, slug, state, data.get("headRefOid") or git(["rev-parse", "HEAD"], root),
                      [f"{f['name']}: {f['url']}" if f.get("url") else f["name"] for f in failed], logs,
-                     data.get("state") or "OPEN")
+                     data.get("state") or "OPEN", reviews)
 
 
 def print_ci(entry: dict) -> None:
@@ -124,3 +154,5 @@ def print_ci(entry: dict) -> None:
         print(f"  ✗ {f}")
     for log in entry.get("logs", []):
         print(f"  log: {log}")
+    for review in entry.get("reviews", []):
+        print(f"  review de {review['author']} ({review['state']}) sobre este código")

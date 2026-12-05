@@ -15,7 +15,7 @@ from pathlib import Path
 from .core import DEFAULT_PROTECTED, PLUGIN_ROOT, _read, data_dir, load_json, load_profile, project_id, repo_root, save_json, state_dir, tree_fingerprint
 from .gating import _matches, _relative_to_cwd, gate
 from .mcp import integrations
-from .flow import approved_repos, is_multi, spec_file, spec_repos, specs_status
+from .flow import approved_repos, is_multi, next_action, spec_file, spec_on_branch, spec_repos, specs_status
 from .diagnostics import UPDATE_COMMAND, available_update
 
 # --------------------------------------------------------------------------- hooks
@@ -259,6 +259,13 @@ CLI_START = re.compile(r"^\s*(?:aws|terraform|tofu|terragrunt|helm|kubectl|gh|do
 AWS_READ_EXCEPTIONS = {"update-kubeconfig", "start-query", "stop-query", "get-login-password"}
 MCP_DENY_TOOLS = re.compile(r"merge_pull_request|delete_repository|create_or_update_secret")
 
+# Code of an active spec reaches the PR only once the gate, the criteria and the review cover exactly that code:
+# `next` says so with one of these actions. A fix written outside /ravend:build (a human review answered by hand)
+# would otherwise be pushed unreviewed.
+GIT_PUSH = re.compile(r"\bgit\b" + _FLAGS + r"\s+push\b")
+GIT_DIR = re.compile(r"\bgit\s+-C\s+(\S+)")
+PUSH_READY = {"ship", "ci", "merge", "done", "handoff"}
+
 REVIEWER_WRITES = re.compile(
     r"(?:^|[;&|(]\s*|\$\(\s*)(?:rm|mv|cp|mkdir|touch|chmod|chown|tee|truncate|dd|ln|install|patch|npm\s+(?:i|install|ci|update)"
     r"|pnpm\s+(?:i|install|add)|yarn\s+add|pip3?\s+install)\b"
@@ -303,6 +310,27 @@ def command_denial(command: str, agent: str = "", extra: list[str] | None = None
     return None
 
 
+def push_denial(command: str, cwd: Path) -> str | None:
+    """Why a `git push` of the checked-out spec branch must wait, or None. Never raises: a hook must not crash."""
+    code = _code_part(command)
+    if not GIT_PUSH.search(code):
+        return None
+    try:
+        target = GIT_DIR.search(code)
+        root = repo_root((cwd / target.group(1)) if target else cwd)
+        slug = spec_on_branch(root) if root else None
+        if not slug:
+            return None
+        info = next_action(root, slug)
+    except Exception:  # noqa: BLE001 — an unreadable state must not block every push
+        return None
+    if info.get("action") in PUSH_READY:
+        return None
+    return (f"Ravend: this branch holds spec `{slug}`, and its code is not verified and reviewed as it is now "
+            f"({info.get('message')}). Run /ravend:continue; /ravend:ship pushes once `next` says so. "
+            "(RAVEND_GUARD=off disables this check for a session.)")
+
+
 def _strings(value) -> list[str]:
     if isinstance(value, str):
         return [value]
@@ -331,6 +359,10 @@ def hook_pre_command(inp: dict) -> int:
         # only arguments that are themselves CLI commands (e.g. an AWS MCP's `cli_command`), never free text
         # such as a PR body that mentions `terraform apply`
         texts, agent = [t for t in _strings(ti) if CLI_START.match(t)], ""
+    if tool == "Bash" and agent != "reviewer":
+        why = push_denial(texts[0], Path(str(inp.get("cwd") or root)))
+        if why:
+            return _deny(why)
     for text in texts:
         why = command_denial(text, agent, extra)
         if why and why.startswith("the reviewer"):

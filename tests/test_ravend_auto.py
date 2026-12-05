@@ -3,6 +3,7 @@
 The fake plays the skills' side effects through the real runtime: the spec stage writes a spec, build ticks
 tasks with `ravend.py task done`, a fix edits code. Verify and review only answer JSON; the runner records them.
 """
+import argparse
 import json
 import os
 import stat
@@ -240,6 +241,15 @@ class RunnerCase(unittest.TestCase):
         self.assertNotIn("mcp__chrome-devtools", allowed["spec"])
         self.assertIn("mcp__chrome-devtools", allowed["verify"])
         self.assertNotIn("mcp__playwright", allowed["verify"])  # a browser MCP was chosen
+
+    def test_a_pr_review_fix_round_may_read_the_pr_comments_but_not_merge(self):
+        sys.path.insert(0, str(ravend.PLUGIN_ROOT / "scripts"))
+        import ravend_auto
+        runner = ravend_auto.Runner(argparse.Namespace(permission_mode="acceptEdits", budget_usd=None), self.repo)
+        allowed = runner.allowed_tools("fix-pr-review")
+        self.assertIn("Bash(gh pr view *)", allowed)
+        self.assertIn("Bash(gh api repos/*/pulls/*/comments*)", allowed)
+        self.assertNotIn("Bash(gh *)", allowed)
 
     def test_gate_commands_are_allowed_narrowly(self):
         profile = json.loads((self.data / "profile.json").read_text())

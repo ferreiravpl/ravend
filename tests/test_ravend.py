@@ -563,10 +563,24 @@ class RiskAndCI(FlowBase):
         self.run_cli("verify", "record", "s")
         self.run_cli("review", "record", "s", stdin=review)
 
-    def pr(self, state="OPEN", head=None, checks=()):
+    def pr(self, state="OPEN", head=None, checks=(), reviews=()):
         head = head or ravend.git(["rev-parse", "HEAD"], self.repo)
         self.pr_json.write_text(json.dumps({"state": state, "headRefOid": head, "url": "https://example.com/pr/9",
-                                            "statusCheckRollup": list(checks)}))
+                                            "statusCheckRollup": list(checks), "author": {"login": "dev"},
+                                            "reviews": list(reviews)}))
+
+    def review_on(self, head, author="colega", state="COMMENTED", rid="R1"):
+        return {"id": rid, "author": {"login": author}, "state": state, "submittedAt": "2026-12-03T22:00:00Z",
+                "commit": {"oid": head}, "body": f"review {rid}"}
+
+    def shipped_with_green_ci(self):
+        self.write_spec()
+        for t in ("T1", "T2"):
+            self.run_cli("task", "done", "s", t)
+        self.verified_and_reviewed()
+        self.run_cli("spec", "shipped", "s", "--pr", "https://example.com/pr/9")
+        green = [{"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+        return green
 
     def test_a_task_wrapped_over_several_lines_keeps_its_files_and_deps(self):
         text = SPEC.format(tier="small", status="approved").replace(
@@ -629,6 +643,41 @@ class RiskAndCI(FlowBase):
         self.cli("ci", "s")
         self.assertEqual(self.nxt()["action"], "done")
 
+    def test_a_human_review_on_the_pushed_code_is_a_fix_round_that_goes_through_verify_and_review(self):
+        green = self.shipped_with_green_ci()
+        head = ravend.git(["rev-parse", "HEAD"], self.repo)
+        older = self.review_on("0" * 40, rid="R0")  # made on code no longer in the PR
+        own_reply = self.review_on(head, author="dev", rid="R9")  # the PR author answering in a thread
+        self.pr(checks=green, reviews=[older, own_reply, self.review_on(head, state="APPROVED", rid="R8")])
+        self.cli("ci", "s")
+        self.assertEqual(self.nxt()["action"], "merge")
+        self.pr(checks=green, reviews=[older, own_reply, self.review_on(head)])
+        self.cli("ci", "s")
+        info = self.nxt()
+        self.assertEqual((info["action"], info["fix"]), ("fix", "pr-review"))
+        self.assertEqual([(r["author"], r["body"]) for r in info["reviews"]], [("colega", "review R1")])
+        # the fix is a new commit: it is verified and reviewed before it can be pushed to the PR
+        (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a + b; // review fix\n")
+        sh("git -c user.email=t@t -c user.name=t commit -qam fix", self.repo)
+        self.assertEqual(self.nxt()["action"], "verify")
+        self.verified_and_reviewed()
+        self.assertEqual(self.nxt()["action"], "ship")
+        new_head = ravend.git(["rev-parse", "HEAD"], self.repo)
+        self.pr(head=new_head, checks=green, reviews=[self.review_on(head)])
+        self.cli("ci", "s")
+        self.assertEqual(self.nxt()["action"], "merge")
+
+    def test_a_human_review_answered_without_code_changes_is_marked_answered(self):
+        green = self.shipped_with_green_ci()
+        head = ravend.git(["rev-parse", "HEAD"], self.repo)
+        self.pr(checks=green, reviews=[self.review_on(head)])
+        self.cli("ci", "s")
+        self.assertEqual(self.nxt()["fix"], "pr-review")
+        self.assertEqual(self.cli("ci", "s", "--answered").returncode, 0)
+        self.assertEqual(self.nxt()["action"], "merge")
+        self.cli("ci", "s")  # the same review read again stays answered
+        self.assertEqual(self.nxt()["action"], "merge")
+
     def test_ci_can_be_recorded_by_hand_without_gh(self):
         self.write_spec()
         for t in ("T1", "T2"):
@@ -665,6 +714,23 @@ class Guards(RepoCase):
                              input=json.dumps({"cwd": str(self.repo), "tool_name": "Bash",
                                                "tool_input": {"command": "terraform apply"}}))
         self.assertNotIn("deny", res.stdout)
+
+    def test_code_of_an_active_spec_is_pushed_only_after_verify_and_review_of_that_code(self):
+        sh("git switch -q -c feat/s", self.repo)
+        path = ravend.spec_file(self.data, "s")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(SPEC.format(tier="small", status="approved"))
+        for t in ("T1", "T2"):
+            self.run_cli("task", "done", "s", t)
+        self.assertTrue(self.pre("pre-command", "Bash", command="git push -u origin feat/s"))
+        self.assertTrue(self.pre("pre-command", "Bash", command="git -C . push"))
+        self.assertFalse(self.pre("pre-command", "Bash", command='git commit -m "antes do git push"'))
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "s")
+        self.run_cli("review", "record", "s", stdin='{"verdict": "APPROVED", "findings": []}')
+        self.assertFalse(self.pre("pre-command", "Bash", command="git push -u origin feat/s"))
+        sh("git switch -q -c outra", self.repo)
+        self.assertFalse(self.pre("pre-command", "Bash", command="git push"))  # no spec on this branch
 
     def test_reviewer_is_read_only_and_verifier_only_touches_tests(self):
         src = str(self.repo / "src" / "sum.js")

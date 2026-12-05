@@ -30,8 +30,9 @@ Pushing and opening a PR is visible to the team: confirm with the user first unl
 - `git` integration chosen (`$RV project` → `integrations`) → create the PR with that MCP instead of `gh`, same title/body/base; `gh` stays the fallback.
 - Source is a ticket and an `issues` integration is chosen → offer to comment the PR link on it (and, if the tracker has statuses, to move it to review). Never without confirmation.
 
-## 2b. PR already open (fix after CI or review)
+## 2b. PR already open (fix after CI, review or a teammate's review)
 Commit leftovers of the fix, `git push`, and update the PR body's Verification/Review sections if they changed (`gh pr edit --body-file` or the `git` integration). No new PR.
+Then, if `<data_dir>/specs/<slug>/pr-replies.json` lists replies (a fix of a teammate's review), post each one citing the pushed commit: inline → `gh api repos/{owner}/{repo}/pulls/<n>/comments/<comment_id>/replies -f body=<text>`; `comment_id` null → `gh pr comment <n> --body <text>` (or the `git` integration). Interactive: they are part of what you confirm. Once posted, write `[]` to the file.
 
 ## 3. Close
 `$RV disarm`; with a slug, `$RV spec shipped <slug> --pr <url>` (first time only). The spec stays open: `next` now follows the PR's CI (`ravend ci`) until it is green and merged. Merging is the developer's — Ravend never merges.
