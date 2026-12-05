@@ -19,7 +19,9 @@ except ImportError:  # Windows: no cross-process locks (native Windows is unsupp
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_PROTECTED = [".env", ".env.local", ".env.*.local", "*.pem", "*.key", "*id_rsa*"]
-SKIP_DIRS = {".git", "node_modules", "target", "build", "dist", ".gradle", ".idea", ".vscode", "coverage", ".angular", ".next", "out"}
+# IDE settings the editor rewrites in the background: not part of the change, so they never move the fingerprint.
+IDE_DIRS = (".idea", ".vscode")
+SKIP_DIRS = {".git", "node_modules", "target", "build", "dist", ".gradle", *IDE_DIRS, "coverage", ".angular", ".next", "out"}
 
 
 # --------------------------------------------------------------------------- paths & identity
@@ -147,11 +149,15 @@ def changed_files(root: Path, scope: str, profile: dict | None) -> list[str]:
         mb = git(["merge-base", "HEAD", base], root)
         if mb:
             files.update((git(["diff", "--name-only", mb, "HEAD"], root) or "").splitlines())
-    return sorted(f for f in files if f)
+    return sorted(f for f in files if f and not _is_ide_file(f))
+
+
+def _is_ide_file(path: str) -> bool:
+    return any(part in IDE_DIRS for part in Path(path).parts)
 
 
 def tree_fingerprint(root: Path) -> str | None:
-    """Hash of the full working tree content (tracked + untracked, honoring .gitignore).
+    """Hash of the full working tree content (tracked + untracked, honoring .gitignore, without IDE settings).
     Identical content gives the same id whether it is committed or not."""
     index = git(["rev-parse", "--path-format=absolute", "--git-path", "index"], root)
     try:
@@ -160,7 +166,7 @@ def tree_fingerprint(root: Path) -> str | None:
             if index and Path(index).exists():
                 shutil.copyfile(index, tmp_index)
             env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
-            if git(["add", "-A"], root, env=env) is None:
+            if git(["add", "-A", "--", ".", *(f":(exclude,glob)**/{d}/**" for d in IDE_DIRS)], root, env=env) is None:
                 return None
             return git(["write-tree"], root, env=env)
     except OSError:  # no writable temp dir (sandboxes): the state machine treats "unknown" as "changed"

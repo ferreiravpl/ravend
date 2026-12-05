@@ -58,7 +58,8 @@ def status(root: Path, as_json: bool) -> int:
 # The records are written by the runtime (`task done`, `verify record`, `review record`, `spec ...`),
 # never edited by hand, so the decision cannot be thrown off by a reformatted file.
 
-TASK_RE = re.compile(r"^- \[([ xX])\] (T\d+)\b(.*)$", re.M)
+# A task is its line plus the indented lines that continue it (a long task wrapped by an editor or by hand).
+TASK_RE = re.compile(r"^- \[([ xX])\] (T\d+)\b(.*(?:\n[ \t]+\S.*)*)$", re.M)
 DEFAULT_MAX_FIX_ROUNDS = 2
 
 
@@ -75,6 +76,10 @@ TASK_REPO_RE = re.compile(r"(?:^|—)\s*repo:\s*([^\s—]+)")
 TASK_DEPS_RE = re.compile(r"(?:^|—)\s*deps:\s*([^—\n]*)")
 
 
+def _one_line(task_body: str) -> str:
+    return re.sub(r"\s*\n\s*", " ", task_body)
+
+
 def spec_repo_paths(text: str) -> list[str]:
     return [p.strip() for p in _frontmatter(text).get("repos", "").split(",") if p.strip()]
 
@@ -86,7 +91,7 @@ def is_multi(text: str) -> bool:
 def task_meta(text: str) -> list[dict]:
     out = []
     for m in TASK_RE.finditer(text):
-        rest = m.group(3).lstrip(":").strip()
+        rest = _one_line(m.group(3)).lstrip(":").strip()
         repo = TASK_REPO_RE.search(rest)
         deps = TASK_DEPS_RE.search(rest)
         out.append({"id": m.group(2), "done": m.group(1) != " ", "title": rest.split("—")[0].strip(),
@@ -250,11 +255,8 @@ def risk_hits(root: Path, text: str, profile: dict | None, repo: str | None = No
     if not areas:
         return []
     files = set(changed_files(root, "branch", profile))
-    if repo is None:
-        task_text = text
-    else:
-        task_text = "\n".join(m.group(0) for m, meta in zip(TASK_RE.finditer(text), task_meta(text))
-                              if (meta["repo"] or origin) == repo)
+    task_text = "\n".join(_one_line(m.group(3)) for m, meta in zip(TASK_RE.finditer(text), task_meta(text))
+                          if repo is None or (meta["repo"] or origin) == repo)
     for m in TASK_FILES_RE.finditer(task_text):
         files.update(f.strip().strip("`") for f in m.group(1).split(",") if f.strip())
     hits = []

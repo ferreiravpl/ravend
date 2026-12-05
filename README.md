@@ -249,10 +249,10 @@ O gate é a lista de comandos que **o seu projeto já usa** para dizer se o cód
 
 | Gate | O que roda | Quando |
 |---|---|---|
-| **fast** | Compilação + testes ligados aos arquivos alterados + lint desses arquivos. Deve levar menos de 2 minutos. | Depois de cada task. Também quando o Claude tenta encerrar durante um build com o código mudado. |
+| **fast** | Compilação + testes ligados aos arquivos alterados + lint desses arquivos. Em Quarkus/Spring, quando o código principal muda, roda também um teste que sobe a aplicação. Deve levar menos de 2 minutos. | Depois de cada task. Também quando o Claude tenta encerrar durante um build com o código mudado. |
 | **full** | O que o CI rodaria: build completo, todos os testes, lint, integração e E2E. | Na verificação e antes do PR. |
 
-O `ravend doctor` avisa quando o CI roda algo que o gate full não roda (por exemplo, o build native), para o vermelho não aparecer só no PR.
+O `ravend doctor` avisa quando o CI roda algo que o gate full não roda (por exemplo, o build native), para o vermelho não aparecer só no PR. Também avisa quando o projeto tem perfil native e ninguém (nem o gate, nem o CI) constrói a imagem native.
 
 Você normalmente não roda o gate na mão. Se quiser: `/ravend:verify <slug>` dentro do Claude Code, ou `ravend gate full` no terminal (`ravend gate full --dry-run` só mostra os comandos).
 

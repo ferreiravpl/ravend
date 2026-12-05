@@ -161,7 +161,7 @@ O que `next_action` lê, nesta ordem:
 | CI vermelho | `fix` (`ci`, com `logs`) ou `human` após o limite |
 | CI verde / PR mergeado | `merge` (humano) / `done` |
 
-**Impressão digital da árvore** (`tree_fingerprint` em `core.py`): copia o índice do git para um arquivo temporário, faz `git add -A` nele e `git write-tree`. É um hash do conteúdo de todos os arquivos, commitados ou não, sem tocar no índice real. Toda verificação e todo review são registrados com ela, num mapa `{project_id: impressão digital}` com uma entrada por repo participante (registros antigos, com um `fingerprint` só, valem para o repo de origem); se qualquer arquivo de qualquer repo mudar, o registro deixa de valer e o passo é refeito.
+**Impressão digital da árvore** (`tree_fingerprint` em `core.py`): copia o índice do git para um arquivo temporário, faz `git add -A` nele e `git write-tree`. É um hash do conteúdo de todos os arquivos, commitados ou não, sem tocar no índice real. As configurações de IDE (`.idea/`, `.vscode/`, em qualquer pasta) ficam de fora: o editor as reescreve sozinho, e isso não pode invalidar um verify ou um review. Toda verificação e todo review são registrados com ela, num mapa `{project_id: impressão digital}` com uma entrada por repo participante (registros antigos, com um `fingerprint` só, valem para o repo de origem); se qualquer arquivo de qualquer repo mudar, o registro deixa de valer e o passo é refeito.
 
 **Registros feitos pelo runtime, não à mão** (para o `next` nunca ler um arquivo reformatado pelo modelo):
 
@@ -193,14 +193,14 @@ Os hooks rodam em toda sessão do Claude Code e saem sem fazer nada em repositó
 
 Uma lista de comandos **do próprio projeto** em `profile.json`. O Ravend decide quais rodar, onde, com quais arquivos e por quanto tempo; o veredito é o exit code.
 
-1. **Arquivos alterados:** fast = árvore de trabalho vs HEAD + não rastreados; full = desde o `merge-base` com a branch base.
+1. **Arquivos alterados:** fast = árvore de trabalho vs HEAD + não rastreados; full = desde o `merge-base` com a branch base. Configurações de IDE nunca contam (nem para o gate, nem para as áreas de risco).
 2. **`when`:** se nenhum arquivo alterado casa com o glob, o passo é pulado.
-3. **Placeholders:** `{files}`, `{java_tests}`, `{gradle_tests}`, `{base}`. Placeholder vazio = passo pulado.
+3. **Placeholders:** `{files}`, `{java_tests}`, `{gradle_tests}`, `{base}`. Placeholder vazio = passo pulado. Quando muda código de `src/main` num módulo Quarkus/Spring, `{java_tests}`/`{gradle_tests}` incluem também o menor teste do módulo com `@QuarkusTest`/`@SpringBootTest`: um bean novo com dependência não satisfeita só falha ao subir a aplicação, nunca no teste do próprio bean.
 4. **Execução:** grupo de processos próprio (mata tudo no timeout), saída em memória e em `runs/`.
 5. **Relatório:** só as linhas com cara de erro (até 25) e o final da saída.
 6. **Estado:** `state/<pasta>/last-gate-<modo>.json` e, se passou, a impressão digital em `green.json`.
 
-**Gate × CI:** `detection.ci_workflows` lê os `run:` dos workflows do GitHub Actions (sem dependência de YAML) e o `doctor` compara ferramenta + subcomando (com o perfil Maven, como `-Dnative`) com os passos do `gate.full`, avisando o que só o CI roda.
+**Gate × CI:** `detection.ci_workflows` lê os `run:` dos workflows do GitHub Actions (sem dependência de YAML) e o `doctor` compara ferramenta + subcomando (com o perfil Maven, como `-Dnative`) com os passos do `gate.full`, avisando o que só o CI roda. Também avisa (`native_gap`) quando um módulo tem perfil `native` no pom e nem o gate full nem o CI constroem a imagem native: uma falha só do native (reflexão, recursos) apareceria em produção.
 
 Passos com `needs_app` sobem a aplicação (`profile.app`), esperam o healthcheck e derrubam no fim. Para não disputar portas, o gate segura o lock `state/app.lock` enquanto a app roda, e `app start` recusa se a app de outra pasta ainda está viva.
 
@@ -256,7 +256,7 @@ Prós: vários devs no mesmo repo sem conflito nem lixo no git; cada um com seus
 | `detection.py` | Detecção de stacks (incl. Terraform, Helm), workflows de CI e repos irmãos para o `init` | `detect`, `ci_workflows`, `workflow_runs`, `sibling_repos` |
 | `flow.py` | Specs (incluindo multi-repo), máquina de estados, áreas de risco e registros | `next_action`, `spec_repos`, `task_meta`, `approved_repos`, `spec_fingerprints`, `risk_hits`, `approve_spec`, `ship_spec`, `mark_task_done`, `record_verify`, `record_review`, `set_spec_status`, `status` |
 | `ci.py` | CI do PR depois do ship (via `gh`) | `ci_check`, `classify`, `record_ci` |
-| `diagnostics.py` | `ravend doctor`, incluindo gate × CI, e a checagem de versão publicada | `doctor`, `print_doctor`, `ci_drift`, `available_update`, `changes_since` |
+| `diagnostics.py` | `ravend doctor`, incluindo gate × CI e native, e a checagem de versão publicada | `doctor`, `print_doctor`, `ci_drift`, `native_gap`, `available_update`, `changes_since` |
 | `hooks.py` | Os hooks e o guarda de comandos | `hook_session_start`, `hook_pre_edit`, `hook_pre_command`, `command_denial`, `related_repos`, `hook_post_edit`, `hook_stop` |
 | `cli.py` | `argparse` (ajuda em pt-BR) e despacho; `hook` e `auto` são roteados antes do parse | `build_parser`, `main`, `install_cli` |
 
@@ -289,9 +289,9 @@ Prós: vários devs no mesmo repo sem conflito nem lixo no git; cada um com seus
 
 ## Testes e evals
 
-**Testes do runtime** (`tests/`, `unittest`, 73 testes, ~55 s). Criam repositórios git reais em pastas temporárias e rodam a CLI de verdade. O `ravend auto` é testado com um `claude` falso no PATH que imita os efeitos das skills (escreve a spec, marca tasks com `task done`, corrige arquivos), então o loop inteiro roda sem chamar a API.
+**Testes do runtime** (`tests/`, `unittest`, 84 testes, ~55 s). Criam repositórios git reais em pastas temporárias e rodam a CLI de verdade. O `ravend auto` é testado com um `claude` falso no PATH que imita os efeitos das skills (escreve a spec, marca tasks com `task done`, corrige arquivos), então o loop inteiro roda sem chamar a API.
 
-Cobrem: identidade, placeholders e gate; hooks; descoberta de MCP sem segredos; papéis por etapa; estado por worktree e locks; app disputada entre pastas; comando `ravend`; o ciclo completo da máquina de estados (aprovar, tasks, verify recusado sem gate, fix, review derivado, ship, done); escalação por finding repetido; escolha de spec pela branch; `doctor` e gate × CI; áreas de risco (aprovação e lentes); CI depois do PR com um `gh` falso (pendente, vermelho com log, correção enviada, verde, mergeado, registro manual); guarda de comandos e de edição por agente; repos relacionados; spec multi-repo (repos e tasks, validação, ordem por `deps`, aprovação presa aos repos, registros por repo e migração dos antigos, risco por repo, `handoff`, hooks por repo, Stop em vários repos, recusa no `ravend auto`); detecção de Terraform, Helm, workflows e repos irmãos; e o `ravend auto` (pronto para PR, `--pr` até o CI verde, CI vermelho corrigido, pausa e resume, trivial, rodada de review, finding repetido, gate refeito pelo script, limite de rodadas, permissões estreitas, lock de pasta, MCP local no worktree).
+Cobrem: identidade, placeholders e gate (com o teste que sobe a aplicação); configurações de IDE fora do fingerprint; tasks quebradas em várias linhas; hooks; descoberta de MCP sem segredos; papéis por etapa; estado por worktree e locks; app disputada entre pastas; comando `ravend`; o ciclo completo da máquina de estados (aprovar, tasks, verify recusado sem gate, fix, review derivado, ship, done); escalação por finding repetido; escolha de spec pela branch; `doctor`, gate × CI e native; áreas de risco (aprovação e lentes); CI depois do PR com um `gh` falso (pendente, vermelho com log, correção enviada, verde, mergeado, registro manual); guarda de comandos e de edição por agente; repos relacionados; spec multi-repo (repos e tasks, validação, ordem por `deps`, aprovação presa aos repos, registros por repo e migração dos antigos, risco por repo, `handoff`, hooks por repo, Stop em vários repos, recusa no `ravend auto`); detecção de Terraform, Helm, workflows e repos irmãos; e o `ravend auto` (pronto para PR, `--pr` até o CI verde, CI vermelho corrigido, pausa e resume, trivial, rodada de review, finding repetido, gate refeito pelo script, limite de rodadas, permissões estreitas, lock de pasta, MCP local no worktree).
 
 **Evals** (`evals/`, `claude plugin eval`). Medem o comportamento do modelo com as skills no repositório de exemplo "shop" (Node, sem dependências). No sandbox dos evals o Bash não grava arquivos, então os registros do runtime falham e as skills usam o plano B (gravar o arquivo com a ferramenta Write).
 

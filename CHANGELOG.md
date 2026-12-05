@@ -2,6 +2,12 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.9
+- Gate fast: em Quarkus/Spring, quando o código principal muda, roda também o menor teste que sobe a aplicação (um bean com dependência faltando só falha no boot).
+- Configurações de IDE (`.idea/`, `.vscode/`) não invalidam mais o verify e o review, nem entram nas áreas de risco.
+- Spec: uma task quebrada em várias linhas mantém os arquivos e as dependências.
+- Doctor: avisa quando o projeto tem perfil native e nem o gate full nem o CI constroem a imagem native.
+
 ## 0.6.8
 - Spec: proteção (rate limit, bloqueio) que a história e a arquitetura não pedem vira pergunta ao time, e todo teste que a arquitetura exige vira critério de aceite.
 - Review: lente de segurança cobra rastro de reações defensivas, limite de tamanho do corpo, verificação pelo `kid` e validade derivada que não passa da sessão.

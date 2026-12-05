@@ -72,6 +72,18 @@ class Placeholders(unittest.TestCase):
         files = ["svc/src/main/java/a/OrderService.java", "svc/src/test/java/a/PriceTest.java", "README.md"]
         self.assertEqual(ravend._java_tests(files), "OrderService*Test,PriceTest")
 
+    def test_java_tests_boot_the_app_once_when_main_code_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "svc" / "src" / "test" / "java" / "a"
+            tests.mkdir(parents=True)
+            (tests / "OrderApiTest.java").write_text("@QuarkusTest\nclass OrderApiTest {\n" + "  // many cases\n" * 50 + "}\n")
+            (tests / "AppBootTest.java").write_text("@QuarkusTest\nclass AppBootTest {}\n")
+            (tests / "PriceTest.java").write_text("class PriceTest {}\n")
+            main = ["svc/src/main/java/a/NewBean.java"]
+            self.assertEqual(ravend._java_tests(main, root), "NewBean*Test,AppBootTest")
+            self.assertEqual(ravend._java_tests(["svc/src/test/java/a/PriceTest.java"], root), "PriceTest")
+
     def test_gradle_tests_expands_one_flag_per_pattern(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -109,6 +121,19 @@ class Gate(RepoCase):
     def test_missing_profile_returns_2(self):
         (self.data / "profile.json").unlink()
         self.assertEqual(self.run_cli("gate", "fast").returncode, 2)
+
+
+class IdeFiles(RepoCase):
+    def test_ide_settings_change_neither_the_fingerprint_nor_the_changed_files(self):
+        before = ravend.tree_fingerprint(self.repo)
+        for f in (".idea/workspace.xml", ".vscode/settings.json", "svc/.idea/misc.xml"):
+            (self.repo / f).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / f).write_text("<project/>")
+        self.assertEqual(ravend.tree_fingerprint(self.repo), before)
+        self.assertEqual(ravend.changed_files(self.repo, "worktree", None), [])
+        (self.repo / "src" / "new.js").write_text("export const x = 1;\n")
+        self.assertNotEqual(ravend.tree_fingerprint(self.repo), before)
+        self.assertEqual(ravend.changed_files(self.repo, "worktree", None), ["src/new.js"])
 
 
 class Hooks(RepoCase):
@@ -443,6 +468,26 @@ class UpdateNotice(RepoCase):
 
 
 class Doctor(RepoCase):
+    NATIVE_POM = "<project><dependency>io.quarkus</dependency><profiles><profile><id>native</id></profile></profiles></project>"
+
+    def test_doctor_warns_when_nothing_builds_the_native_image_of_a_module_that_ships_it(self):
+        (self.repo / "svc").mkdir()
+        (self.repo / "svc" / "pom.xml").write_text(self.NATIVE_POM)
+        profile = json.loads((self.data / "profile.json").read_text())
+        profile["gate"]["full"] = [{"name": "verify", "run": "./mvnw -B verify", "cwd": "svc"}]
+        self.assertEqual(ravend.native_gap(self.repo, profile), ["svc"])
+        ravend.save_json(self.data / "profile.json", profile)
+        self.assertIn("native", self.run_cli("doctor", "--no-probe").stdout)
+        profile["gate"]["full"].append({"name": "native", "run": "./mvnw -B verify -Pnative", "cwd": "svc"})
+        self.assertEqual(ravend.native_gap(self.repo, profile), [])
+
+    def test_a_ci_native_build_closes_the_native_gap(self):
+        (self.repo / "pom.xml").write_text(self.NATIVE_POM)
+        (self.repo / ".github" / "workflows").mkdir(parents=True)
+        (self.repo / ".github" / "workflows" / "ci.yml").write_text(
+            "on: [pull_request]\njobs:\n  b:\n    steps:\n      - run: ./mvnw -B verify -Dnative\n")
+        self.assertEqual(ravend.native_gap(self.repo, {"gate": {"full": []}}), [])
+
     def test_doctor_reports_missing_gate_command_and_profile(self):
         res = self.run_cli("doctor", "--no-probe")
         self.assertIn("perfil", res.stdout)
@@ -496,6 +541,14 @@ class RiskAndCI(FlowBase):
         head = head or ravend.git(["rev-parse", "HEAD"], self.repo)
         self.pr_json.write_text(json.dumps({"state": state, "headRefOid": head, "url": "https://example.com/pr/9",
                                             "statusCheckRollup": list(checks)}))
+
+    def test_a_task_wrapped_over_several_lines_keeps_its_files_and_deps(self):
+        text = SPEC.format(tier="small", status="approved").replace(
+            "- [ ] T2:", "- [ ] T9: wrapped task — files: src/a.js,\n  src/pay/charge.js — proves: AC1\n  — deps: T1\n- [ ] T2:")
+        wrapped = next(t for t in ravend.task_meta(text) if t["id"] == "T9")
+        self.assertEqual((wrapped["title"], wrapped["deps"]), ("wrapped task", ["T1"]))
+        profile = {"risk": [{"name": "payments", "paths": ["src/pay/**"]}]}
+        self.assertEqual(ravend.risk_hits(self.repo, text, profile)[0]["files"], ["src/pay/charge.js"])
 
     def test_risk_area_needs_human_approval_and_review_lenses_even_when_small(self):
         self.set_profile(risk=[{"name": "dinheiro", "paths": ["src/*"], "lenses": ["money", "Concurrency"]},

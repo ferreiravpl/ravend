@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 
-from .core import _slug, base_branch, changed_files, data_dir, file_lock, load_json, load_profile, save_json, state_dir, tree_fingerprint
+from .core import _read, _slug, base_branch, changed_files, data_dir, file_lock, load_json, load_profile, save_json, state_dir, tree_fingerprint
 
 ERROR_RE = re.compile(
     r"(error|fail|failed|failure|exception|assert|expected|✗|×|\[ERROR\]|BUILD FAILURE|Tests run:.*Failures: [1-9])",
@@ -32,8 +32,14 @@ def _matches(path: str, patterns) -> bool:
     return any(fnmatch.fnmatch(path, p) for p in patterns)
 
 
-def _java_tests(files: list[str]) -> str:
+BOOT_TEST_RE = re.compile(r"@(QuarkusTest|SpringBootTest)\b")
+
+
+def _java_tests(files: list[str], root: Path | None = None) -> str:
+    """Tests related to the changed files, plus the smallest test that boots the app of each module whose main
+    code changed: a new bean with an unsatisfied dependency fails only at boot, never in the bean's own test."""
     names: list[str] = []
+    modules: list[str] = []
     for f in files:
         if not f.endswith((".java", ".kt")):
             continue
@@ -42,7 +48,21 @@ def _java_tests(files: list[str]) -> str:
             names.append(stem)
         elif "/src/main/" in f"/{f}":
             names.append(f"{stem}*Test")
-    return ",".join(dict.fromkeys(names))
+            modules.append(f"/{f}".split("/src/main/")[0].lstrip("/"))
+    boot_tests = [_boot_test(root / module) for module in dict.fromkeys(modules)] if root else []
+    return ",".join(dict.fromkeys(names + [t for t in boot_tests if t]))
+
+
+def _boot_test(module: Path) -> str | None:
+    sources = [p for ext in ("*.java", "*.kt") for p in (module / "src" / "test").rglob(ext)]
+    booting = [p for p in sources if BOOT_TEST_RE.search(_read(p))]
+    if not booting:
+        return None
+    return min(booting, key=_size_then_path).stem
+
+
+def _size_then_path(path: Path) -> tuple[int, str]:
+    return path.stat().st_size, str(path)
 
 
 def _relative_to_cwd(files: list[str], cwd_rel: str) -> list[str]:
@@ -68,7 +88,7 @@ def resolve_step(step: dict, root: Path, changed: list[str], base: str) -> tuple
         cmd = cmd.replace("{files}", " ".join(shlex.quote(f) for f in rel))
     for placeholder in ("{java_tests}", "{gradle_tests}"):
         if placeholder in cmd:
-            tests = _java_tests(existing)
+            tests = _java_tests(existing, root)
             if not tests:
                 return None, "no Java tests related to the change"
             value = (shlex.quote(tests) if placeholder == "{java_tests}"

@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from .core import PLUGIN_ROOT, data_dir, load_json, load_profile, ravend_home, save_json
-from .detection import ci_workflows
+from .detection import ci_workflows, detect
 from .mcp import integrations, mcp_servers
 
 # --------------------------------------------------------------------------- gate × CI
@@ -95,6 +95,21 @@ def ci_drift(root: Path, profile: dict) -> list[str]:
                 if not _covered(key, gate_keys):
                     missing.setdefault(key, wf["file"])
     return [f"`{k}` ({f})" for k, f in missing.items()]
+
+
+def native_gap(root: Path, profile: dict) -> list[str]:
+    """Modules whose build has a native profile while neither gate.full nor CI builds the native image:
+    a failure only the native image has (reflection, resources) would first show in production."""
+    shipping = [m["path"] for m in detect(root)["modules"] if "native" in (m.get("signals") or [])]
+    gate_runs = [step.get("run") or "" for step in (profile.get("gate") or {}).get("full") or []]
+    ci_runs = [cmd for wf in ci_workflows(root) for cmd in wf["runs"]]
+    if any(_builds_native(cmd) for cmd in gate_runs + ci_runs):
+        return []
+    return shipping
+
+
+def _builds_native(cmd: str) -> bool:
+    return any("native" in key.partition("[")[2].rstrip("]").split(",") for key in _keys(cmd))
 
 # --------------------------------------------------------------------------- doctor
 
@@ -260,6 +275,12 @@ def doctor(root: Path | None, probe: bool = True) -> list[dict]:
                                  "o CI roda e o gate full não: " + ", ".join(drift[:6]),
                                  "inclua esses passos no gate.full (rode /ravend:init → comandos do gate) para "
                                  "não descobrir o vermelho só no PR" if drift else ""))
+        native = native_gap(root, profile)
+        if native:
+            checks.append(_check("native", None, "o build tem perfil native (" + ", ".join(native) +
+                                 ") e nem o gate full nem o CI constroem a imagem",
+                                 "inclua no gate.full um passo com os testes de integração no native "
+                                 "(ex.: `./mvnw verify -Pnative`): uma falha só do native aparece em produção"))
         chosen = integrations(profile)
         if chosen:
             known = {r["name"]: r for r in mcp_servers(root, probe=probe)}
