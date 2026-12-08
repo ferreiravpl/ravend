@@ -111,6 +111,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("mode", nargs="?", choices=["fast", "full"], default="fast", help="fast (padrão) ou full")
     c.add_argument("--dry-run", action="store_true", help="só mostra os comandos que rodariam")
     c.add_argument("--scope", choices=["worktree", "branch"], help="arquivos considerados alterados (padrão: worktree no fast, branch no full)")
+    c.add_argument("--since", metavar="TREE", help="inclui tudo o que mudou desde essa árvore (o `since` do `next` numa correção pequena)")
     c = cmd("mcp", "lista os seus servidores MCP, sem mostrar segredos")
     c.add_argument("--no-probe", action="store_true", help="só arquivos de configuração, sem `claude mcp list`")
     c = cmd("integrations", "papéis de MCP e os servidores escolhidos para cada um")
@@ -306,7 +307,7 @@ def main(argv: list[str]) -> int:
         print(json.dumps(detect(root), indent=2))
         return 0
     if args.cmd == "gate":
-        return gate(root, args.mode, args.scope, args.dry_run)
+        return gate(root, args.mode, args.scope, args.dry_run, args.since)
     if args.cmd == "app":
         profile = load_profile(root) or {}
         if args.action == "start":

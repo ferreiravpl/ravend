@@ -171,9 +171,9 @@ class Runner:
     def gate_full(self) -> bool:
         return self.gate("full")
 
-    def gate(self, mode: str) -> bool:
+    def gate(self, mode: str, *extra: str) -> bool:
         self.say(f"gate {mode}: rodado por este script, fora do modelo")
-        code = subprocess.run([sys.executable, str(ravend.PLUGIN_ROOT / "scripts" / "ravend.py"), "gate", mode],
+        code = subprocess.run([sys.executable, str(ravend.PLUGIN_ROOT / "scripts" / "ravend.py"), "gate", mode, *extra],
                               cwd=self.cwd).returncode
         if code == 2:
             raise SystemExit(self.fail("gate mal configurado no profile.json — corrija com /ravend:init", 2))
@@ -277,7 +277,8 @@ class Runner:
                         self.say(f"  ! {b}")
                     return self.fail(f"{stage} bloqueado", 3)
             elif action == "verify" and info.get("light"):
-                self.gate("fast")  # a small fix: `next` reads this gate's result, no model needed
+                # a small fix: `next` reads this gate's result, no model needed
+                self.gate("fast", "--since", info["since"][ravend.project_id(self.cwd)])
             elif action == "verify":
                 out = self.claude("verify", f"/ravend:verify {slug}{flags}", VERIFY_SCHEMA)
                 self.gate_full()

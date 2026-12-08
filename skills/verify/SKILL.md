@@ -11,7 +11,7 @@ argument-hint: "<slug>"
 Verification is evidence, not opinion: every acceptance criterion maps to a test that ran green in the full gate.
 
 ## 0. Small fix
-`$RV next <slug> --json` → `light: true` (a fix of a few lines after a green verify): run only `$RV gate fast` — no full gate, no matrix, no record; `next` reads that gate. Then stop (headless: `{"gate": "PASS"|"FAIL", "uncovered_criteria": [], "summary": "gate fast"}`).
+`$RV next <slug> --json` → `light: true` (a fix of a few lines after a green verify): run only `$RV gate fast --since <since>` (`since` from `next`: the verified tree; multi-repo: in each `repos[].abs`, with that repo's entry) — no full gate, no matrix, no record; `next` reads that gate. Then stop (headless: `{"gate": "PASS"|"FAIL", "uncovered_criteria": [], "summary": "gate fast"}`).
 
 ## 1. Full gate
 `$RV` = the Ravend CLI line printed at session start (`python3 <plugin root>/scripts/ravend.py`; none → this skill's base dir + `/../../scripts/ravend.py`). Type it as that literal absolute path, one command per Bash call — never a shell variable, `;`, `&&`, a pipe or a redirection: headless permissions refuse those.

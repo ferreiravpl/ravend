@@ -2,6 +2,9 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.13
+- Correção pequena: o gate fast roda sobre tudo o que mudou desde a última verificação, commitado ou não. Antes, depois do commit ele não achava arquivo alterado e a correção voltava como vermelha.
+
 ## 0.6.12
 - Correção pequena (até 30 linhas desde o último gate full e o último review, sem P0): passa só pelo gate fast, e o próprio Claude confere se os P0/P1 foram resolvidos, sem chamar o reviewer. Uma correção de P0 ou maior faz o caminho inteiro.
 
