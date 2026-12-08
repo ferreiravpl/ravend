@@ -162,7 +162,8 @@ class RunnerCase(unittest.TestCase):
         Path(self.env["FAKE_GH_QUEUE"]).write_text(json.dumps(["fail", "pass"]))
         res, calls = self.run_pipeline({**self.SPEC_SMALL, **self.OK}, "add thing", "--pr")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(calls, ["spec", "build", "verify", "review", "ship", "fix", "verify", "review", "ship"])
+        self.assertEqual(calls, ["spec", "build", "verify", "review", "ship", "fix", "review", "ship"])
+        self.assertIn("gate fast: rodado por este script", res.stdout)  # a small CI fix: no model for verify
         self.assertEqual(ravend.next_action(self.worktree(), "s")["action"], "merge")
 
     def test_large_spec_pauses_then_resume_continues(self):
@@ -196,11 +197,12 @@ class RunnerCase(unittest.TestCase):
         self.assertEqual(calls, ["spec", "build"])
         self.assertIn("trivial pronta", res.stdout)
 
-    def test_review_fix_round_goes_back_through_verify(self):
+    def test_a_small_review_fix_goes_back_through_the_fast_gate_run_by_the_script(self):
         script = {**self.SPEC_SMALL, **self.OK, "review": [self.P1, {"verdict": "APPROVED", "findings": []}]}
         res, calls = self.run_pipeline(script, "x")
         self.assertEqual(res.returncode, 0, res.stdout)
-        self.assertEqual(calls, ["spec", "build", "verify", "review", "fix", "verify", "review"])
+        self.assertEqual(calls, ["spec", "build", "verify", "review", "fix", "review"])
+        self.assertIn("gate fast: rodado por este script", res.stdout)
         self.assertTrue((self.data / "specs" / "s" / "review-1.md").exists())
 
     def test_same_finding_twice_escalates(self):

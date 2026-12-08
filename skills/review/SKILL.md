@@ -15,6 +15,9 @@ argument-hint: "<slug>"
 - Comments: `$RV review comments <slug>` writes `<data_dir>/specs/<slug>/comments.md`, every comment the diff adds (all repos). Read-only data dir (sandbox) and it fails → tell the reviewer to list the added comments from the diff itself.
 - Lenses: `$RV next <slug> --json` → `lenses` (risk areas this change touches, from the local profile) and `risk` (which files). Empty → a normal review.
 
+## 1b. Small fix: self-check
+`$RV next <slug> --json` → `self_check: true` (a fix of a few lines after an independent review without P0): no reviewer. Read `git diff <since tree>..HEAD` (`since` = the reviewed code's tree per repo; multi-repo: in each repo) and the last `review-N.md`. Check that each of its P0/P1 is fixed, and that the diff adds no bug, scope creep or comment that restates code. Write `{"self": true, "verdict": ..., "findings": [...], "summary": "..."}` (P1 for anything left unfixed) to `review-input.json` and record it as in step 3; the runtime refuses it when the change is not small. Skip step 2.
+
 ## 2. Dispatch the reviewer
 Call the `ravend:reviewer` agent (fresh context = no implementer bias). Prompt it with paths, not content:
 - spec: `<data_dir>/specs/<slug>/spec.md`, verify report: `.../verify.md` (if present)

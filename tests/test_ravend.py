@@ -406,6 +406,69 @@ class Flow(FlowBase):
         self.assertEqual(info["action"], "human")
         self.assertEqual(info["blocking"], ["a.js — same bug"])
 
+    def verified_and_reviewed(self, review):
+        for t in ("T1", "T2"):
+            self.run_cli("task", "done", "s", t)
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "s")
+        self.run_cli("review", "record", "s", stdin=json.dumps(review))
+
+    def test_a_small_fix_needs_only_the_fast_gate_and_a_self_check(self):
+        self.write_spec()
+        self.verified_and_reviewed({"findings": [{"severity": "P1", "file": "src/sum.js", "title": "restating comment"}],
+                                    "lenses": ["security"]})
+        (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a + b; // kept\n")
+        info = self.nxt()
+        self.assertEqual((info["action"], info.get("light")), ("verify", True))
+        self.run_cli("gate", "fast")
+        info = self.nxt()
+        self.assertEqual((info["action"], info.get("self_check")), ("review", True))
+        self.assertEqual(info["since"], ravend.record_fingerprints(ravend.spec_state(self.data, "s")["reviews"][0],
+                                                                    ravend.project_id(self.repo)))
+        res = self.run_cli("review", "record", "s", stdin='{"self": true, "findings": []}')
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.nxt()["action"], "ship")
+        second = ravend.spec_state(self.data, "s")["reviews"][-1]
+        self.assertEqual((second["self"], second["lenses"]), (True, ["security"]))
+        self.assertIn("conferência do orquestrador", (self.data / "specs" / "s" / "review-2.md").read_text())
+
+    def test_a_red_fast_gate_on_a_small_fix_is_a_fix_round(self):
+        self.write_spec()
+        self.verified_and_reviewed({"findings": []})
+        (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a - b;\n")
+        self.run_cli("gate", "fast")
+        info = self.nxt()
+        self.assertEqual((info["action"], info["fix"], info["problem"]), ("fix", "verify", "gate fast vermelho"))
+
+    def test_a_big_change_or_a_p0_fix_still_needs_the_full_gate_and_a_reviewer(self):
+        self.write_spec()
+        self.verified_and_reviewed({"findings": [{"severity": "P0", "file": "src/sum.js", "title": "wrong sum"}]})
+        (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a + b; // checked\n")
+        self.assertFalse(self.nxt().get("light"))  # one line, but it fixes a P0
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "s")
+        self.assertFalse(self.nxt().get("self_check"))
+        res = self.run_cli("review", "record", "s", stdin='{"self": true, "findings": []}')
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("reviewer", res.stderr)
+        self.run_cli("review", "record", "s", stdin='{"findings": []}')
+        (self.repo / "src" / "more.js").write_text("".join(f"export const n{i} = {i};\n" for i in range(31)))
+        info = self.nxt()
+        self.assertEqual(info["action"], "verify")
+        self.assertFalse(info.get("light"))
+
+    def test_small_fixes_add_up_against_the_last_full_records(self):
+        self.write_spec()
+        self.verified_and_reviewed({"findings": []})
+        for step in range(2):
+            (self.repo / "src" / f"part{step}.js").write_text("".join(f"export const p{i} = {i};\n" for i in range(20)))
+            self.run_cli("gate", "fast")
+            if self.nxt()["action"] == "review":
+                self.run_cli("review", "record", "s", stdin='{"self": true, "findings": []}')
+        info = self.nxt()  # 40 lines since the full verify: the second step is not small any more
+        self.assertEqual(info["action"], "verify")
+        self.assertFalse(info.get("light"))
+
     def test_two_active_specs_need_a_choice_unless_the_branch_tells(self):
         self.write_spec()
         other = ravend.spec_file(self.data, "other")

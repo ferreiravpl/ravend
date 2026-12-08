@@ -12,7 +12,7 @@ Pushing and opening a PR is visible to the team: confirm with the user first unl
 
 ## 1. Preconditions (stop and report if any fails)
 `$RV` = the Ravend CLI line printed at session start (`python3 <plugin root>/scripts/ravend.py`; none → this skill's base dir + `/../../scripts/ravend.py`). Type it as that literal absolute path, one command per Bash call — never a shell variable, `;`, `&&`, a pipe or a redirection: headless permissions refuse those.
-- With a slug: `$RV next <slug> --json` must answer `ship` (gate full green, criteria covered and review approved, all on exactly this code). Anything else → report its `message` and suggest `/ravend:continue`. Do not ship around it. If it carries `pr`, the PR already exists: this run only commits and pushes the fix (section 2b).
+- With a slug: `$RV next <slug> --json` must answer `ship` (gate green, criteria covered and review approved, all on exactly this code). Anything else → report its `message` and suggest `/ravend:continue`. Do not ship around it. If it carries `pr`, the PR already exists: this run only commits and pushes the fix (section 2b).
 - Trivial change (no slug): `$RV status --json` → `last_gate.full.status == "PASS"` and its `fingerprint == tree`; otherwise run `gate full` first.
 - Working tree clean (commit leftovers that belong to the spec; ask about anything else).
 - `gh auth status` works, unless a `git` integration will open the PR (otherwise tell the user to run `! gh auth login`).
@@ -22,7 +22,7 @@ Pushing and opening a PR is visible to the team: confirm with the user first unl
 - `gh pr create --base <base_branch> --title "<type>(<scope>): <spec title>" --body-file <tmp>` with body:
   - **Summary** — 2–4 sentences from the spec problem + what changed.
   - **Acceptance criteria** — checklist, each with the test that proves it (from verify.md).
-  - **Verification** — gate full steps and result; links/notes for E2E evidence.
+  - **Verification** — gate full steps and result; links/notes for E2E evidence. When verify.md's head is older than HEAD (a small fix after it), say so: gate full on that commit, gate fast on the fix.
   - **Review** — verdict, iteration count, remaining P2s, risk lenses covered (`next` → `risk`).
   - **Out of scope / follow-ups**.
   - Source link (Jira/GitHub issue) if any.
