@@ -61,6 +61,9 @@ def status(root: Path, as_json: bool) -> int:
 # A task is its line plus the indented lines that continue it (a long task wrapped by an editor or by hand).
 TASK_RE = re.compile(r"^- \[([ xX])\] (T\d+)\b(.*(?:\n[ \t]+\S.*)*)$", re.M)
 DEFAULT_MAX_FIX_ROUNDS = 2
+# A follow-up this small (lines added + removed since the last full verify or independent review) is checked
+# without the expensive steps: the fast gate instead of the full one, the orchestrator instead of a reviewer.
+SMALL_FIX_LINES = 30
 
 
 class FlowError(Exception):
@@ -432,8 +435,63 @@ def _verify_ok(entry: dict) -> bool:
     return entry.get("gate") == "PASS" and not entry.get("uncovered")
 
 
+def changed_lines(root: Path, old_tree: str | None, new_tree: str | None) -> int | None:
+    """Lines added plus removed between two recorded trees; None when git cannot tell (a binary file, a tree
+    git no longer has)."""
+    if not old_tree or not new_tree:
+        return None
+    numstat = git(["diff", "--numstat", old_tree, new_tree], root)
+    if numstat is None:
+        return None
+    rows = [line.split("\t", 2) for line in numstat.splitlines() if line.strip()]
+    if any(added == "-" for added, _, _ in rows):
+        return None
+    return sum(int(added) + int(removed) for added, removed, _ in rows)
+
+
+def small_change_since(entry: dict | None, repos: list[dict], current: dict, origin_pid: str) -> int | None:
+    """Lines changed, over every repo, since the code a record was made on, when that is at most
+    SMALL_FIX_LINES; None for anything bigger or unknown."""
+    if not entry:
+        return None
+    recorded = record_fingerprints(entry, origin_pid)
+    if set(recorded) != set(current):
+        return None
+    counts = [changed_lines(r["root"], recorded[r["project_id"]], current[r["project_id"]])
+              for r in repos if recorded[r["project_id"]] != current[r["project_id"]]]
+    if None in counts or sum(counts) > SMALL_FIX_LINES:
+        return None
+    return sum(counts)
+
+
+def _fast_gate_on(repos: list[dict], current: dict) -> str | None:
+    """PASS or FAIL when the last fast gate of every repo ran on its current code (FAIL if any failed)."""
+    gates = [load_json(state_dir(r["root"]) / "last-gate-fast.json") or {} for r in repos]
+    if any(g.get("fingerprint") != current[r["project_id"]] for g, r in zip(gates, repos)):
+        return None
+    return "PASS" if all(g.get("status") == "PASS" for g in gates) else "FAIL"
+
+
+def _last_independent_review(reviews: list[dict]) -> dict | None:
+    return next((r for r in reversed(reviews) if not r.get("self")), None)
+
+
+def _has_p0(entry: dict) -> bool:
+    return any(isinstance(f, dict) and f.get("severity") == "P0" for f in ((entry.get("raw") or {}).get("findings") or []))
+
+
+def self_check_lines(reviews: list[dict], repos: list[dict], current: dict, origin_pid: str) -> int | None:
+    """Lines a self-check would cover: the change since the last independent review, when it is small and that
+    review found no P0 (a P0 fix is always re-read by a reviewer). None means a reviewer is needed."""
+    base = _last_independent_review(reviews)
+    if not base or _has_p0(base):
+        return None
+    return small_change_since(base, repos, current, origin_pid)
+
+
 def _render_review(n: int, verdict: str, findings: list[dict], summary: str, raw: dict) -> str:
-    out = [f"# Review {n} — {verdict}", "", f"{datetime.now():%Y-%m-%d %H:%M}", ""]
+    who = " (conferência do orquestrador)" if raw.get("self") else ""
+    out = [f"# Review {n} — {verdict}{who}", "", f"{datetime.now():%Y-%m-%d %H:%M}", ""]
     if summary:
         out += [summary, ""]
     for sev in ("P0", "P1", "P2"):
@@ -457,9 +515,17 @@ def _render_review(n: int, verdict: str, findings: list[dict], summary: str, raw
 
 def record_review(root: Path, slug: str, raw: dict) -> dict:
     """Stores a review and writes review-N.md. The verdict is derived, not trusted: any P0/P1 means
-    CHANGES_REQUESTED, whatever the reviewer wrote."""
+    CHANGES_REQUESTED, whatever the reviewer wrote. A self-check (`"self": true`) is accepted only for a small
+    change after an independent review without P0, and inherits that review's lenses."""
     d = data_dir(root)
     _, repos = _record_repos(root, d, slug)
+    self_check = raw.get("self") is True
+    if self_check:
+        st = spec_state(d, slug)
+        if self_check_lines(st["reviews"], repos, spec_fingerprints(repos), repos[0]["project_id"]) is None:
+            raise FlowError(f"a conferência do orquestrador só vale para uma mudança de até {SMALL_FIX_LINES} linhas "
+                            "depois de um review independente sem P0. Rode o reviewer (/ravend:review).")
+        raw = {**raw, "lenses": _last_independent_review(st["reviews"]).get("lenses") or []}
     findings = [f for f in (raw.get("findings") or []) if isinstance(f, dict)]
     blocking = sorted({f"{f.get('file', '?')} — {f.get('title', '')}" for f in findings
                        if f.get("severity") in ("P0", "P1")})
@@ -472,6 +538,8 @@ def record_review(root: Path, slug: str, raw: dict) -> dict:
     entry = {"n": n, "fingerprints": fps, "verdict": verdict, "blocking": blocking, "lenses": lenses,
              "p2": sum(1 for f in findings if f.get("severity") == "P2"),
              "at": datetime.now().isoformat(timespec="seconds"), "raw": raw}
+    if self_check:
+        entry["self"] = True
     if same_code:
         st["reviews"][-1] = entry
     else:
@@ -608,8 +676,20 @@ def next_action(root: Path, slug: str | None = None) -> dict:
     verifies, reviews = st["verify"], st["reviews"]
     last_v = verifies[-1] if verifies else None
     if not last_v or record_fingerprints(last_v, origin_pid) != current:
-        why = "Ainda não verificada." if not last_v else "O código mudou desde a última verificação."
-        return out("verify", why + " Rodar o gate full e conferir critério × teste.", f"/ravend:verify {slug}")
+        base_review = _last_independent_review(reviews)
+        fixes_p0 = bool(base_review) and _has_p0(base_review)
+        small = (small_change_since(last_v, repos, current, origin_pid)
+                 if last_v and _verify_ok(last_v) and not fixes_p0 else None)
+        fast = _fast_gate_on(repos, current) if small is not None else None
+        if small is not None and fast == "FAIL":
+            return out("fix", "Corrigir: gate fast vermelho na correção pequena.", f"/ravend:build {slug}",
+                       fix="verify", problem="gate fast vermelho")
+        if small is not None and fast is None:
+            return out("verify", f"Mudança pequena desde a última verificação ({small} linhas): basta o gate fast.",
+                       f"/ravend:verify {slug}", light=True)
+        if small is None:
+            why = "Ainda não verificada." if not last_v else "O código mudou desde a última verificação."
+            return out("verify", why + " Rodar o gate full e conferir critério × teste.", f"/ravend:verify {slug}")
     if not _verify_ok(last_v):
         fails = _trailing(verifies, lambda e: not _verify_ok(e))
         red = [r["name"] for r in repos if (last_v.get("gates") or {}).get(r["project_id"], "PASS") != "PASS"]
@@ -622,6 +702,12 @@ def next_action(root: Path, slug: str | None = None) -> dict:
                    fix="verify", problem=problem)
     last_r = reviews[-1] if reviews else None
     if not last_r or record_fingerprints(last_r, origin_pid) != current:
+        small = self_check_lines(reviews, repos, current, origin_pid)
+        base_review = _last_independent_review(reviews)
+        if small is not None and set(lenses) <= set(base_review.get("lenses") or []):
+            return out("review", f"Correção pequena ({small} linhas) desde o review {base_review['n']}: o próprio "
+                                 "orquestrador confere, sem reviewer.", f"/ravend:review {slug}", self_check=True,
+                       since=record_fingerprints(base_review, origin_pid))
         return out("review", "Verificada e verde; falta o review deste código."
                    + (f" Lentes exigidas: {', '.join(lenses)}." if lenses else ""), f"/ravend:review {slug}")
     missing = [lens for lens in lenses if lens not in (last_r.get("lenses") or [])]

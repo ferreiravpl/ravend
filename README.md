@@ -80,7 +80,7 @@ O que acontece:
 3. Implementa task por task, **teste primeiro**, refatora seguindo clean code (KISS, DRY, YAGNI), roda o quality gate e faz um commit por task. No fim, consolida o que se repetiu entre as tasks.
 4. **Verifica**: roda a suíte completa e confere se cada critério tem um teste que passa.
 5. Faz um **review** com um agente que não viu a implementação.
-6. Se o review ou a verificação apontarem problemas, corrige e verifica de novo (no máximo 2 rodadas).
+6. Se o review ou a verificação apontarem problemas, corrige e verifica de novo (no máximo 2 rodadas). Uma correção pequena (até 30 linhas, sem P0) passa só pelo gate fast e por uma conferência do próprio Claude, sem gate full nem reviewer.
 7. **Pergunta se pode abrir o PR.**
 8. Acompanha o **CI do PR** e os reviews do time. Se o CI ficar vermelho ou um colega comentar o código, corrige, verifica, revisa, envia de novo e responde nas threads. Quando fica verde, avisa: **o merge é seu**.
 
@@ -157,6 +157,8 @@ Quem decide é código, não o modelo. O comando `ravend next` lê o que está g
 | CI verde | Avisar que o merge é seu |
 
 "Este código" quer dizer exatamente o conteúdo atual dos arquivos: se qualquer coisa mudar depois de uma verificação ou review, ela deixa de valer e o passo é refeito.
+
+A exceção é a **correção pequena**: até 30 linhas (somadas desde o último gate full e desde o último review de um reviewer), depois de uma verificação verde e de um review sem P0. Ela passa só pelo gate fast, e o próprio Claude confere se os P0/P1 foram resolvidos, sem chamar o reviewer. Uma correção de P0 ou maior que isso faz o caminho inteiro. O CI do PR continua rodando tudo.
 
 O tamanho da demanda também é decidido no começo, na spec:
 

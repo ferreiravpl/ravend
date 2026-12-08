@@ -152,8 +152,10 @@ O que `next_action` lê, nesta ordem:
 | Task `- [ ] T<n>` pendente (a primeira com as `deps` prontas) | `build` (com `task`, `repo`, `repo_path`; multi-repo: `parallel: false`) |
 | Spec multi-repo, tasks prontas e algum repo fora da branch da spec | `human` (com `off_branch` e o `git switch` em `command`): trocar o checkout é decisão do dev, e os registros continuam valendo ao voltar |
 | Sem verificação registrada para a impressão digital atual | `verify` |
+| Correção pequena (≤ `SMALL_FIX_LINES` = 30 linhas, `git diff --numstat` somado nos repos, desde a última verificação verde; o último review independente sem P0) | `verify` com `light`: só o gate fast; com ele verde, segue como verificada; vermelho → `fix` (`verify`, `gate fast vermelho`) |
 | Última verificação deste código falhou | `fix` (`verify`) ou `human` após o limite |
 | Sem review registrado para este código, ou sem as lentes exigidas | `review` (com `lenses`) |
+| Correção pequena desde o último review independente, sem P0 nele e com as lentes exigidas cobertas | `review` com `self_check` e `since`: o orquestrador confere o diff e grava `"self": true`; `review record` recusa a conferência fora dessa condição e ela herda as lentes daquele review |
 | Último review com P0/P1 | `fix` (`review`), ou `human` se repetiu os mesmos P0/P1 ou passou do limite |
 | Tudo verde e aprovado neste código | `ship` (multi-repo: `handoff`) |
 | `status: shipped`, árvore suja ou commits fora do PR | `ship` (só envia) |
@@ -211,7 +213,7 @@ Passos com `needs_app` sobem a aplicação (`profile.app`), esperam o healthchec
 `ravend_auto.py` roda o pipeline sem sessão interativa. O controle é um loop Python que pergunta `next_action` a cada volta; o modelo é chamado por etapa com `claude -p` e precisa responder num JSON Schema fixo.
 
 - **Sempre num worktree** irmão (`../<repo>-<slug>`, branch da feature). Lock por pasta (`state/<pasta>/run.lock`): uma execução por pasta, várias em paralelo em pastas diferentes.
-- **O gate full é rodado pelo script** depois do verify, e o próprio script registra a verificação. O modelo não consegue declarar verde.
+- **O gate full é rodado pelo script** depois do verify, e o próprio script registra a verificação. O modelo não consegue declarar verde. Num `verify` com `light`, o script roda só o gate fast, sem chamar o modelo.
 - **Review:** se a skill não conseguiu registrar o review neste código, o runner registra, reaproveitando o JSON completo do reviewer quando a skill chegou a guardá-lo.
 - **Etapa que não muda o estado** (mesma ação e mensagem duas vezes) → para com saída 3, em vez de entrar em loop.
 - **Depois do PR** (`--pr`): o script acompanha o CI com `ci_check` (até `profile.ci.wait_minutes`, padrão 30), sem o modelo. Vermelho → rodada de `fix` (com os logs), verify, review e ship de novo; review de um colega → rodada `fix-pr-review` (lê os comentários, corrige e escreve as respostas em `specs/<slug>/pr-replies.json`, que o ship publica depois do push); verde → sai com 0 esperando o merge.
@@ -275,6 +277,7 @@ Prós: vários devs no mesmo repo sem conflito nem lixo no git; cada um com seus
 | Ordem das etapas e limite de rodadas | decisão em código; a skill executa o que o `next` responde | código | `flow.next_action` |
 | Verificação só vale para o código em que o gate rodou | código | código | `flow.record_verify` |
 | P0/P1 nunca vira "aprovado" | código | código | `flow.record_review` |
+| Correção pequena sem gate full nem reviewer só até 30 linhas e sem P0 | código | código | `flow.small_change_since` · `flow.self_check_lines` · `flow.record_review` |
 | PR só com tudo verde e aprovado neste código | a skill consulta o `next` (prompt) | código (só chama o ship quando `next` = `ship`) | skill `ship` · `Runner._run` |
 | Área de risco exige aprovação humana e review com as lentes | decisão em código (`next`); as lentes que o reviewer diz ter checado são prompt | idem | `flow.risk_hits` · `next_action` |
 | CI do PR acompanhado; vermelho vira rodada de correção | decisão em código; a leitura é `ravend ci` | código | `ci.ci_check` · `_after_pr` |

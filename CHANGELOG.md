@@ -2,6 +2,9 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.12
+- Correção pequena (até 30 linhas desde o último gate full e o último review, sem P0): passa só pelo gate fast, e o próprio Claude confere se os P0/P1 foram resolvidos, sem chamar o reviewer. Uma correção de P0 ou maior faz o caminho inteiro.
+
 ## 0.6.11
 - PR: um review de um colega (pedindo mudança ou comentando) sobre o código do PR vira uma rodada de correção. O build corrige cada comentário, o código passa de novo por verify e review, e o ship envia e responde nas threads. Se a resposta não muda código, você responde e roda `ravend ci <slug> --answered`.
 - `git push` na branch de uma spec só passa quando o código, como está, foi verificado e revisado. Uma correção feita à mão para um comentário do PR não chega mais ao PR sem review.
