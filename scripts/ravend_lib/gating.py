@@ -147,7 +147,8 @@ def failure_excerpt(output: str, tail: int) -> str:
     return "\n".join(out)
 
 
-def gate(root: Path, mode: str = "fast", scope: str | None = None, dry_run: bool = False) -> int:
+def gate(root: Path, mode: str = "fast", scope: str | None = None, dry_run: bool = False,
+         since: str | None = None) -> int:
     profile = load_profile(root)
     if not profile:
         print("[ravend] no local profile for this project. Run /ravend:init first.")
@@ -157,14 +158,14 @@ def gate(root: Path, mode: str = "fast", scope: str | None = None, dry_run: bool
         print(f"[ravend] gate.{mode} has no steps in profile.json")
         return 2
     scope = scope or ("branch" if mode == "full" else "worktree")
-    changed = changed_files(root, scope, profile)
+    changed = changed_files(root, scope, profile, since)
     base = base_branch(root, profile)
     tail = int((profile.get("gate") or {}).get("tail_lines", 60))
     d, st = data_dir(root), state_dir(root)
     run_dir = d / "runs" / f"gate-{mode}-{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
     results, app_started = [], False
     locks = ExitStack()
-    print(f"[ravend] gate {mode} · {len(changed)} changed file(s) · scope={scope}")
+    print(f"[ravend] gate {mode} · {len(changed)} changed file(s) · scope={scope}" + (f" + since {since[:12]}" if since else ""))
     for step in steps:
         name = step.get("name", "step")
         cmd, why = resolve_step(step, root, changed, base)
@@ -205,6 +206,8 @@ def gate(root: Path, mode: str = "fast", scope: str | None = None, dry_run: bool
     status = "FAIL" if failed else ("PASS" if ran else "EMPTY")
     state = {"mode": mode, "status": status, "at": datetime.now().isoformat(timespec="seconds"),
              "fingerprint": tree_fingerprint(root), "steps": results}
+    if since:
+        state["since"] = since
     try:
         save_json(st / f"last-gate-{mode}.json", state)
         if status == "PASS":

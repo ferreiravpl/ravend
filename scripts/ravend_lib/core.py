@@ -137,13 +137,17 @@ def base_branch(root: Path, profile: dict | None) -> str:
 
 # --------------------------------------------------------------------------- changes & fingerprint
 
-def changed_files(root: Path, scope: str, profile: dict | None) -> list[str]:
+def changed_files(root: Path, scope: str, profile: dict | None, since: str | None = None) -> list[str]:
+    """Files changed in the working tree, plus the branch's commits (scope "branch") or everything since a
+    recorded tree (`since`, committed or not)."""
     files: set[str] = set()
     has_head = git(["rev-parse", "--verify", "--quiet", "HEAD"], root) is not None
     if has_head:
         files.update((git(["diff", "--name-only", "HEAD"], root) or "").splitlines())
     files.update((git(["diff", "--name-only", "--cached"], root) or "").splitlines())
     files.update((git(["ls-files", "--others", "--exclude-standard"], root) or "").splitlines())
+    if since:
+        files.update((git(["diff", "--name-only", since], root) or "").splitlines())
     if scope == "branch" and has_head:
         base = base_branch(root, profile)
         mb = git(["merge-base", "HEAD", base], root)

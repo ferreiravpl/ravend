@@ -413,14 +413,22 @@ class Flow(FlowBase):
         self.run_cli("verify", "record", "s")
         self.run_cli("review", "record", "s", stdin=json.dumps(review))
 
+    def light_gate(self):
+        since = self.nxt()["since"][ravend.project_id(self.repo)]
+        return self.run_cli("gate", "fast", "--since", since)
+
     def test_a_small_fix_needs_only_the_fast_gate_and_a_self_check(self):
         self.write_spec()
         self.verified_and_reviewed({"findings": [{"severity": "P1", "file": "src/sum.js", "title": "restating comment"}],
                                     "lenses": ["security"]})
         (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a + b; // kept\n")
+        subprocess.run(["git", "commit", "-qam", "fix"], cwd=self.repo, check=True)
+        self.run_cli("gate", "fast")  # committed: the worktree has nothing to gate, so it proves nothing
         info = self.nxt()
         self.assertEqual((info["action"], info.get("light")), ("verify", True))
-        self.run_cli("gate", "fast")
+        res = self.light_gate()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("1 changed file(s)", res.stdout)
         info = self.nxt()
         self.assertEqual((info["action"], info.get("self_check")), ("review", True))
         self.assertEqual(info["since"], ravend.record_fingerprints(ravend.spec_state(self.data, "s")["reviews"][0],
@@ -436,7 +444,7 @@ class Flow(FlowBase):
         self.write_spec()
         self.verified_and_reviewed({"findings": []})
         (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a - b;\n")
-        self.run_cli("gate", "fast")
+        self.light_gate()
         info = self.nxt()
         self.assertEqual((info["action"], info["fix"], info["problem"]), ("fix", "verify", "gate fast vermelho"))
 
@@ -462,7 +470,8 @@ class Flow(FlowBase):
         self.verified_and_reviewed({"findings": []})
         for step in range(2):
             (self.repo / "src" / f"part{step}.js").write_text("".join(f"export const p{i} = {i};\n" for i in range(20)))
-            self.run_cli("gate", "fast")
+            if self.nxt().get("light"):
+                self.light_gate()
             if self.nxt()["action"] == "review":
                 self.run_cli("review", "record", "s", stdin='{"self": true, "findings": []}')
         info = self.nxt()  # 40 lines since the full verify: the second step is not small any more

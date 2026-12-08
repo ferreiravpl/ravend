@@ -152,7 +152,7 @@ O que `next_action` lê, nesta ordem:
 | Task `- [ ] T<n>` pendente (a primeira com as `deps` prontas) | `build` (com `task`, `repo`, `repo_path`; multi-repo: `parallel: false`) |
 | Spec multi-repo, tasks prontas e algum repo fora da branch da spec | `human` (com `off_branch` e o `git switch` em `command`): trocar o checkout é decisão do dev, e os registros continuam valendo ao voltar |
 | Sem verificação registrada para a impressão digital atual | `verify` |
-| Correção pequena (≤ `SMALL_FIX_LINES` = 30 linhas, `git diff --numstat` somado nos repos, desde a última verificação verde; o último review independente sem P0) | `verify` com `light`: só o gate fast; com ele verde, segue como verificada; vermelho → `fix` (`verify`, `gate fast vermelho`) |
+| Correção pequena (≤ `SMALL_FIX_LINES` = 30 linhas, `git diff --numstat` somado nos repos, desde a última verificação verde; o último review independente sem P0) | `verify` com `light` e `since` (a árvore verificada): só `gate fast --since <since>`, sobre tudo o que mudou desde ela, commitado ou não; só esse gate conta. Verde (ou nenhum passo se aplica) → segue como verificada; vermelho → `fix` (`verify`, `gate fast vermelho`) |
 | Última verificação deste código falhou | `fix` (`verify`) ou `human` após o limite |
 | Sem review registrado para este código, ou sem as lentes exigidas | `review` (com `lenses`) |
 | Correção pequena desde o último review independente, sem P0 nele e com as lentes exigidas cobertas | `review` com `self_check` e `since`: o orquestrador confere o diff e grava `"self": true`; `review record` recusa a conferência fora dessa condição e ela herda as lentes daquele review |

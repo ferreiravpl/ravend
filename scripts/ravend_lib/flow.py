@@ -464,12 +464,14 @@ def small_change_since(entry: dict | None, repos: list[dict], current: dict, ori
     return sum(counts)
 
 
-def _fast_gate_on(repos: list[dict], current: dict) -> str | None:
-    """PASS or FAIL when the last fast gate of every repo ran on its current code (FAIL if any failed)."""
+def _fast_gate_on(repos: list[dict], current: dict, verified: dict) -> str | None:
+    """PASS or FAIL when the last fast gate of every repo ran on its current code over everything changed since
+    the verified code (`gate fast --since`); FAIL if any failed. EMPTY there means no step applies to the change."""
     gates = [load_json(state_dir(r["root"]) / "last-gate-fast.json") or {} for r in repos]
-    if any(g.get("fingerprint") != current[r["project_id"]] for g, r in zip(gates, repos)):
+    if any(g.get("fingerprint") != current[r["project_id"]] or g.get("since") != verified[r["project_id"]]
+           for g, r in zip(gates, repos)):
         return None
-    return "PASS" if all(g.get("status") == "PASS" for g in gates) else "FAIL"
+    return "FAIL" if any(g.get("status") == "FAIL" for g in gates) else "PASS"
 
 
 def _last_independent_review(reviews: list[dict]) -> dict | None:
@@ -680,13 +682,15 @@ def next_action(root: Path, slug: str | None = None) -> dict:
         fixes_p0 = bool(base_review) and _has_p0(base_review)
         small = (small_change_since(last_v, repos, current, origin_pid)
                  if last_v and _verify_ok(last_v) and not fixes_p0 else None)
-        fast = _fast_gate_on(repos, current) if small is not None else None
+        verified = record_fingerprints(last_v, origin_pid) if last_v else {}
+        fast = _fast_gate_on(repos, current, verified) if small is not None else None
         if small is not None and fast == "FAIL":
             return out("fix", "Corrigir: gate fast vermelho na correção pequena.", f"/ravend:build {slug}",
                        fix="verify", problem="gate fast vermelho")
         if small is not None and fast is None:
-            return out("verify", f"Mudança pequena desde a última verificação ({small} linhas): basta o gate fast.",
-                       f"/ravend:verify {slug}", light=True)
+            return out("verify", f"Mudança pequena desde a última verificação ({small} linhas): basta o gate fast "
+                                 "sobre o que mudou desde ela (`ravend gate fast --since <since>`).",
+                       f"/ravend:verify {slug}", light=True, since=verified)
         if small is None:
             why = "Ainda não verificada." if not last_v else "O código mudou desde a última verificação."
             return out("verify", why + " Rodar o gate full e conferir critério × teste.", f"/ravend:verify {slug}")
