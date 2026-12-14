@@ -2,6 +2,12 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.15
+- Spec empilhada: uma spec começada da branch de outra spec ainda aberta é comparada com essa branch (gate full, review, comentários e base do PR), sem configurar nada. Volta para a main quando a spec-pai termina ou a branch dela sai do origin depois do PR. `base: <branch>` no frontmatter escolhe à mão.
+- Trazer a main para a branch (merge ou rebase) não pede outro review quando o diff da spec é o mesmo; só o gate full roda de novo, no código combinado.
+- `detect` reconhece apps e pacotes Flutter/Dart pelo `pubspec.yaml` (com os sinais `fvm`, testes e `build_runner`) e não toma mais o `android/` do app por um módulo Gradle.
+- `doctor`: a checagem de ferramenta instalada pula `VAR=valor` no começo do passo e não acusa `for`, `cd`, `[` e outros comandos do shell.
+
 ## 0.6.14
 - `doctor`, gate × CI: segue os workflows reutilizáveis que o CI chama (deste repositório ou de um repositório clonado ao lado) e confere só os jobs que rodam para quem chama; quando não consegue ler um deles, avisa em vez de dizer que está tudo coberto.
 - `doctor`, gate × CI: para de tomar heredoc, funções do próprio script, `case`, `(( ))`, `defaults.run`, mensagens entre aspas, `--version` e etapas de publicação do Maven (`deploy`, `help:evaluate`, `versions:set`) por comandos do CI. Um workflow só `workflow_call` não conta mais como o CI do repositório.

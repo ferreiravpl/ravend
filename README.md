@@ -156,7 +156,9 @@ Quem decide é código, não o modelo. O comando `ravend next` lê o que está g
 | Review de um colega (pedindo mudança ou comentando) sobre o código do PR | Corrigir, verificar, revisar, enviar e responder nas threads. Se a resposta não muda código, você responde e roda `ravend ci <slug> --answered` |
 | CI verde | Avisar que o merge é seu |
 
-"Este código" quer dizer exatamente o conteúdo atual dos arquivos: se qualquer coisa mudar depois de uma verificação ou review, ela deixa de valer e o passo é refeito.
+"Este código" quer dizer exatamente o conteúdo atual dos arquivos: se qualquer coisa mudar depois de uma verificação ou review, ela deixa de valer e o passo é refeito. Trazer a main para a branch (merge) refaz só a verificação; o review continua valendo se o diff da spec é o mesmo.
+
+**Spec empilhada:** uma spec começada da branch de outra spec ainda aberta é comparada com essa branch, e o PR sai com ela como base, sem você configurar nada. Quando o PR da spec-pai é mergeado, a base volta a ser a main. Para outra branch, escreva `base: <branch>` no começo da spec.
 
 A exceção é a **correção pequena**: até 30 linhas (somadas desde o último gate full e desde o último review de um reviewer), depois de uma verificação verde e de um review sem P0. Ela passa só pelo gate fast, e o próprio Claude confere se os P0/P1 foram resolvidos, sem chamar o reviewer. Uma correção de P0 ou maior que isso faz o caminho inteiro. O CI do PR continua rodando tudo.
 
