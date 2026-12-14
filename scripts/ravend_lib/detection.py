@@ -34,6 +34,10 @@ def detect(root: Path) -> dict:
             found.append(mod)
             dirnames[:] = []
             continue
+        if "pubspec.yaml" in names:
+            found.append({**mod, **_dart_module(root, Path(dirpath))})
+            dirnames[:] = [x for x in dirnames if x not in FLUTTER_PLATFORM_DIRS]
+            continue
         build_file = next((n for n in ("pom.xml", "build.gradle.kts", "build.gradle") if n in names), None)
         if build_file:
             text = _read(Path(dirpath) / build_file)
@@ -77,6 +81,21 @@ def detect(root: Path) -> dict:
     return {"root": str(root), "modules": found, "stacks": sorted(stacks), "docker_compose": compose,
             "ci": {"provider": "github-actions", "workflows": workflows} if workflows else None,
             "siblings": sibling_repos(root), "has_claude_md": (root / "CLAUDE.md").exists()}
+
+
+# Native projects a Flutter app generates (android/ is a Gradle build): part of the app, never modules of their own.
+FLUTTER_PLATFORM_DIRS = {"android", "ios", "web", "linux", "macos", "windows"}
+
+
+def _dart_module(root: Path, folder: Path) -> dict:
+    pubspec = _read(folder / "pubspec.yaml")
+    flutter = re.search(r"sdk:\s*flutter\b", pubspec) is not None
+    pinned = any((d / ".fvmrc").exists() or (d / ".fvm" / "fvm_config.json").exists()
+                 for d in (folder, *folder.parents) if d == root or root in d.parents)
+    signals = [s for s, hit in (("fvm", pinned), ("tests", (folder / "test").is_dir()),
+                                ("integration-tests", (folder / "integration_test").is_dir()),
+                                ("build_runner", "build_runner" in pubspec)) if hit]
+    return {"stack": "flutter" if flutter else "dart", "build": "flutter" if flutter else "dart", "signals": signals}
 
 
 NATIVE_SETTING_RE = re.compile(r"<quarkus\.native\.enabled>\s*true|<quarkus\.package\.type>\s*native")

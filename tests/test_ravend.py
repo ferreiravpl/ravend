@@ -597,6 +597,18 @@ class Doctor(RepoCase):
             "on: [pull_request]\njobs:\n  b:\n    steps:\n      - run: ./mvnw -B verify -Dnative\n")
         self.assertEqual(ravend.native_gap(self.repo, {"gate": {"full": []}}), [])
 
+    def test_missing_tool_check_reads_the_command_not_the_shell_around_it(self):
+        profile = json.loads((self.data / "profile.json").read_text())
+        profile["gate"]["full"] = [{"name": "env", "run": "PATH=$PATH:/opt/x NODE_ENV=test node --test"},
+                                   {"name": "loop", "run": "for f in a b; do echo $f; done"},
+                                   {"name": "sub", "run": "cd src && ./build.sh"},
+                                   {"name": "absent", "run": "MODE=ci no-such-tool-xyz check"}]
+        ravend.save_json(self.data / "profile.json", profile)
+        out = self.run_cli("doctor", "--no-probe").stdout
+        self.assertIn("absent: `no-such-tool-xyz` não encontrado", out)
+        for name in ("env:", "loop:", "sub:", "`PATH", "`for`", "`cd`"):
+            self.assertNotIn(name + (" `" if name.endswith(":") else ""), out)
+
     def test_doctor_reports_missing_gate_command_and_profile(self):
         res = self.run_cli("doctor", "--no-probe")
         self.assertIn("perfil", res.stdout)
@@ -871,6 +883,22 @@ jobs:
         self.assertIn("./mvnw -B package -Dnative -DskipTests", info["ci"]["workflows"][0]["runs"])
         self.assertEqual([(s["name"], s["has_profile"]) for s in info["siblings"]], [("lib", True)])
 
+    def test_detects_flutter_apps_and_packages_without_their_platform_folders(self):
+        (self.repo / "pubspec.yaml").write_text("name: app\ndependencies:\n  flutter:\n    sdk: flutter\n")
+        (self.repo / ".fvmrc").write_text('{"flutter": "3.50.1"}')
+        (self.repo / "android" / "app").mkdir(parents=True)
+        (self.repo / "android" / "app" / "build.gradle.kts").write_text("plugins {}\n")
+        (self.repo / "packages" / "client").mkdir(parents=True)
+        (self.repo / "packages" / "client" / "pubspec.yaml").write_text("name: client\ndependencies:\n  dio: ^5.0.0\n")
+        (self.repo / "packages" / "client" / "test").mkdir()
+        modules = {m["path"]: m for m in ravend.detect(self.repo)["modules"]}
+        self.assertEqual(modules["."]["stack"], "flutter")
+        self.assertEqual(modules["."]["signals"], ["fvm", "tests"])  # the repo fixture has a test/ folder
+        self.assertEqual((modules["packages/client"]["stack"], modules["packages/client"]["signals"]),
+                         ("dart", ["fvm", "tests"]))
+        self.assertNotIn("android/app", modules)
+        self.assertIn("flutter", ravend.detect(self.repo)["stacks"])
+
     def test_doctor_warns_when_ci_runs_what_the_gate_does_not(self):
         (self.repo / ".github" / "workflows").mkdir(parents=True)
         (self.repo / ".github" / "workflows" / "ci.yml").write_text(self.WORKFLOW)
@@ -1001,6 +1029,89 @@ jobs:
         out = self.run_cli("doctor", "--no-probe").stdout
         self.assertIn("acme/not-cloned/.github/workflows/java.yml@v1", out)
         self.assertNotIn("o gate full cobre o que o CI roda", out)
+
+
+STACKED_SPEC = """---
+slug: {slug}
+title: {slug}
+tier: small
+status: {status}
+branch: feat/{slug}
+{extra}---
+## Tasks
+- [x] T1: work — files: src/{slug}.js — proves: AC1 — deps: none
+"""
+
+
+def commit_all(repo: Path, message: str):
+    sh(f"git -c user.email=t@t -c user.name=t add -A && git -c user.email=t@t -c user.name=t commit -qm {message}", repo)
+
+
+class StackedSpecs(FlowBase):
+    def add_spec(self, slug, status="in-progress", extra=""):
+        path = ravend.spec_file(self.data, slug)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(STACKED_SPEC.format(slug=slug, status=status, extra=extra))
+
+    def branch_with_file(self, slug):
+        sh(f"git switch -qc feat/{slug}", self.repo)
+        (self.repo / "src" / f"{slug}.js").write_text(f"export const {slug} = 1;\n")
+        commit_all(self.repo, slug)
+
+    def stack_child_on_parent(self):
+        self.add_spec("parent", status="shipped")
+        self.add_spec("child")
+        self.branch_with_file("parent")
+        self.branch_with_file("child")
+
+    def base(self):
+        return ravend.base_branch(self.repo, ravend.load_profile(self.repo))
+
+    def test_a_spec_branched_from_another_open_spec_is_compared_with_it(self):
+        self.stack_child_on_parent()
+        self.assertEqual(self.base(), "feat/parent")
+        self.assertEqual(ravend.changed_files(self.repo, "branch", ravend.load_profile(self.repo)), ["src/child.js"])
+        self.assertEqual(self.run_cli("project").returncode, 0)
+        self.assertIn('"base_branch": "feat/parent"', self.run_cli("project").stdout)
+        self.run_cli("spec", "done", "parent")
+        self.assertEqual(self.base(), "main")
+
+    def test_the_parent_branch_gone_from_origin_after_its_pr_sends_the_base_back_to_main(self):
+        origin = Path(self.tmp.name) / "origin.git"
+        sh(f"git init -q --bare {origin} && git remote add origin {origin} && git push -q origin main", self.repo)
+        self.data = ravend.data_dir(self.repo)  # the project id now comes from the remote
+        self.stack_child_on_parent()
+        sh("git push -q origin feat/parent", self.repo)
+        self.assertEqual(self.base(), "feat/parent")
+        sh("git push -q origin --delete feat/parent && git fetch -q --prune origin", self.repo)
+        self.assertEqual(self.base(), "main")
+
+    def test_a_base_written_in_the_spec_wins(self):
+        self.add_spec("child", extra="base: release/1.x\n")
+        sh("git branch release/1.x", self.repo)
+        self.branch_with_file("child")
+        self.assertEqual(self.base(), "release/1.x")
+
+    def test_bringing_main_into_the_branch_keeps_the_review_of_an_unchanged_diff(self):
+        self.add_spec("child")
+        self.branch_with_file("child")
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "child")
+        self.run_cli("review", "record", "child", stdin='{"verdict": "APPROVED", "findings": []}')
+        self.assertEqual(ravend.next_action(self.repo, "child")["action"], "ship")
+        sh("git switch -q main", self.repo)
+        (self.repo / "src" / "other.js").write_text("export const other = 2;\n")
+        commit_all(self.repo, "other")
+        sh("git switch -q feat/child && git -c user.email=t@t -c user.name=t merge -q --no-edit main", self.repo)
+        self.assertEqual(ravend.next_action(self.repo, "child")["action"], "verify")
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "child")
+        self.assertEqual(ravend.next_action(self.repo, "child")["action"], "ship")
+        (self.repo / "src" / "child.js").write_text("export const child = 3;\n")
+        commit_all(self.repo, "change")
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "child")
+        self.assertEqual(ravend.next_action(self.repo, "child")["action"], "review")
 
 
 MULTI_SPEC = """---

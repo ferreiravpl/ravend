@@ -123,6 +123,11 @@ def load_profile(root: Path) -> dict | None:
 
 
 def base_branch(root: Path, profile: dict | None) -> str:
+    """What the checked-out branch is compared with: its spec's base when it has one, else the project's."""
+    return _spec_base(root, profile) or _project_base(root, profile)
+
+
+def _project_base(root: Path, profile: dict | None) -> str:
     configured = ((profile or {}).get("git") or {}).get("base_branch")
     if configured:
         return configured
@@ -133,6 +138,48 @@ def base_branch(root: Path, profile: dict | None) -> str:
         if git(["rev-parse", "--verify", "--quiet", name], root):
             return name
     return "HEAD"
+
+
+# A spec stacked on another open spec (its branch started from that spec's branch, whose PR is not merged yet)
+# is compared with that branch, so its gate, review and PR cover only its own commits. `base:` in the spec's
+# frontmatter names the base by hand. When the parent spec is done, or its branch left origin after its PR,
+# the base goes back to the project's.
+
+def _active_specs(root: Path) -> list[dict]:
+    specs = [_frontmatter(_read(path)) for path in (data_dir(root) / "specs").glob("*/spec.md")]
+    return [fm for fm in specs if fm.get("branch") and fm.get("status") not in ("done", "abandoned")]
+
+
+def _spec_base(root: Path, profile: dict | None) -> str | None:
+    branch = git(["branch", "--show-current"], root)
+    if not branch:
+        return None
+    specs = _active_specs(root)
+    own = next((fm for fm in specs if fm["branch"] == branch), {})
+    if own.get("base"):
+        return own["base"]
+    parents = [fm["branch"] for fm in specs if fm["branch"] != branch and _still_open(root, fm)]
+    return _closest_parent(root, _project_base(root, profile), parents)
+
+
+def _still_open(root: Path, spec: dict) -> bool:
+    """The spec's branch exists here and, once its PR is open, still exists on origin (a merged PR deletes it)."""
+    if not git(["rev-parse", "--verify", "--quiet", f"refs/heads/{spec['branch']}"], root):
+        return False
+    if spec.get("status") != "shipped" or not git(["config", "--get", "remote.origin.url"], root):
+        return True
+    return git(["rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{spec['branch']}"], root) is not None
+
+
+def _closest_parent(root: Path, project_base: str, branches: list[str]) -> str | None:
+    """The branch whose commits, beyond the project's base, this branch carries the most of."""
+    best, best_count = None, 0
+    for candidate in branches:
+        shared = git(["merge-base", "HEAD", candidate], root)
+        count = int(git(["rev-list", "--count", f"{project_base}..{shared}"], root) or 0) if shared else 0
+        if count > best_count:
+            best, best_count = candidate, count
+    return best
 
 
 # --------------------------------------------------------------------------- changes & fingerprint
@@ -175,6 +222,22 @@ def tree_fingerprint(root: Path) -> str | None:
             return git(["write-tree"], root, env=env)
     except OSError:  # no writable temp dir (sandboxes): the state machine treats "unknown" as "changed"
         return None
+
+
+def diff_fingerprint(root: Path, profile: dict | None) -> str | None:
+    """Hash of the change itself: the working tree against the merge base with the base branch, without blob ids
+    and line numbers. Bringing the base branch in (merge or rebase) keeps it when the change's hunks are the same.
+    None when there is no change to name: on the base branch itself, or nothing differs from it."""
+    base = base_branch(root, profile)
+    if git(["branch", "--show-current"], root) == base:
+        return None
+    tree = tree_fingerprint(root)
+    start = git(["merge-base", "HEAD", base], root)
+    patch = git(["diff", "--no-color", "--no-ext-diff", start, tree], root) if tree and start else None
+    if not patch:
+        return None
+    lines = (re.sub(r"^@@ [^@]* @@", "@@", line) for line in patch.splitlines() if not line.startswith("index "))
+    return hashlib.sha1("\n".join(lines).encode("utf-8")).hexdigest()
 
 
 # --------------------------------------------------------------------------- small readers

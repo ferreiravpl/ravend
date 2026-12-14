@@ -8,7 +8,7 @@ import shlex
 from datetime import datetime
 from pathlib import Path
 
-from .core import (_frontmatter, _read, base_branch, changed_files, data_dir, git, load_json, load_profile, project_id, ravend_home,
+from .core import (_frontmatter, _read, base_branch, changed_files, data_dir, diff_fingerprint, git, load_json, load_profile, project_id, ravend_home,
                    repo_root, save_json, state_dir, tree_fingerprint)
 from .gating import _matches
 from .mcp import integrations
@@ -363,6 +363,19 @@ def spec_fingerprints(repos: list[dict]) -> dict:
     return {r["project_id"]: tree_fingerprint(r["root"]) for r in repos}
 
 
+def spec_diffs(repos: list[dict]) -> dict:
+    return {r["project_id"]: diff_fingerprint(r["root"], load_profile(r["root"])) for r in repos}
+
+
+def reviewed_this_code(entry: dict, repos: list[dict], current: dict, origin_pid: str) -> bool:
+    """A review holds for the code it read: the same trees, or the same change after bringing the base branch in
+    (verify, tied to the whole tree, still runs again on the combined code)."""
+    if record_fingerprints(entry, origin_pid) == current:
+        return True
+    diffs = entry.get("diffs")
+    return bool(diffs) and None not in diffs.values() and diffs == spec_diffs(repos)
+
+
 def record_fingerprints(entry: dict, origin_pid: str) -> dict:
     """The code a record was made on, per repo. Records from before multi-repo specs carry a single
     `fingerprint`: it belongs to the origin repo."""
@@ -537,7 +550,7 @@ def record_review(root: Path, slug: str, raw: dict) -> dict:
     same_code = st["reviews"] and record_fingerprints(st["reviews"][-1], repos[0]["project_id"]) == fps
     n = st["reviews"][-1]["n"] if same_code else len(st["reviews"]) + 1
     lenses = sorted({str(x).strip().lower() for x in (raw.get("lenses") or []) if str(x).strip()})
-    entry = {"n": n, "fingerprints": fps, "verdict": verdict, "blocking": blocking, "lenses": lenses,
+    entry = {"n": n, "fingerprints": fps, "diffs": spec_diffs(repos), "verdict": verdict, "blocking": blocking, "lenses": lenses,
              "p2": sum(1 for f in findings if f.get("severity") == "P2"),
              "at": datetime.now().isoformat(timespec="seconds"), "raw": raw}
     if self_check:
@@ -705,7 +718,7 @@ def next_action(root: Path, slug: str | None = None) -> dict:
         return out("fix", f"Corrigir: {problem} (rodada {fails} de {max_rounds}).", f"/ravend:build {slug}",
                    fix="verify", problem=problem)
     last_r = reviews[-1] if reviews else None
-    if not last_r or record_fingerprints(last_r, origin_pid) != current:
+    if not last_r or not reviewed_this_code(last_r, repos, current, origin_pid):
         small = self_check_lines(reviews, repos, current, origin_pid)
         base_review = _last_independent_review(reviews)
         if small is not None and set(lenses) <= set(base_review.get("lenses") or []):

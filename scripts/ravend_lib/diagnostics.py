@@ -218,6 +218,20 @@ def _check(name: str, ok: bool | None, detail: str, fix: str = "") -> dict:
     return {"check": name, "status": "ok" if ok else ("warn" if ok is None else "fail"), "detail": detail, "fix": fix}
 
 
+# Shell syntax and builtins a step may start with: the program it runs comes later, so there is nothing to look up.
+SHELL_SYNTAX = {"for", "if", "while", "until", "case", "cd", "[", "[[", "test", "export", "set", "source", ".",
+                "true", "false", ":", "exec", "eval", "command", "time", "echo", "printf"}
+
+
+def _program(run: str) -> str:
+    """The program a gate step starts, past `VAR=value` assignments; "" when it starts with shell syntax or a
+    placeholder."""
+    words = [w for w in _words(_segments(run)[0]) if not re.match(r"^[A-Za-z_]\w*=", w)]
+    if not words or words[0] in SHELL_SYNTAX or words[0].startswith(("{", "(")):
+        return ""
+    return os.path.expandvars(os.path.expanduser(words[0]))
+
+
 def _ci_checks(root: Path, profile: dict) -> list[dict]:
     drift, unread = ci_drift(root, profile), unread_ci(root)
     checks = []
@@ -378,9 +392,9 @@ def doctor(root: Path | None, probe: bool = True) -> list[dict]:
                 continue
             missing = []
             for step in steps:
-                word = (step.get("run") or "").strip().split(" ")[0]
+                word = _program(step.get("run") or "")
                 cwd = root / step.get("cwd", ".")
-                if word and not word.startswith("{") and not (shutil.which(word) or (cwd / word).exists()):
+                if word and not (shutil.which(word) or (cwd / word).exists()):
                     missing.append(f"{step.get('name', 'passo')}: `{word}` não encontrado em ./{step.get('cwd', '.')}")
             checks.append(_check(f"gate {mode}", not missing, "; ".join(missing) or f"{len(steps)} passo(s)",
                                  "corrija o comando no profile.json ou rode /ravend:init" if missing else ""))
