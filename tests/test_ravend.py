@@ -573,10 +573,21 @@ class Doctor(RepoCase):
         (self.repo / "svc" / "pom.xml").write_text(self.NATIVE_POM)
         profile = json.loads((self.data / "profile.json").read_text())
         profile["gate"]["full"] = [{"name": "verify", "run": "./mvnw -B verify", "cwd": "svc"}]
-        self.assertEqual(ravend.native_gap(self.repo, profile), ["svc"])
+        self.assertEqual(ravend.native_gap(self.repo, profile), ["-Pnative em svc"])
         ravend.save_json(self.data / "profile.json", profile)
         self.assertIn("native", self.run_cli("doctor", "--no-probe").stdout)
         profile["gate"]["full"].append({"name": "native", "run": "./mvnw -B verify -Pnative", "cwd": "svc"})
+        self.assertEqual(ravend.native_gap(self.repo, profile), [])
+
+    def test_a_native_profile_is_found_by_what_it_turns_on_whatever_its_id(self):
+        (self.repo / "pom.xml").write_text(
+            "<project><dependency>io.quarkus</dependency><profiles>"
+            "<profile><id>coverage</id><properties><jacoco>true</jacoco></properties></profile>"
+            "<profile><id>image-it</id><properties><quarkus.native.enabled>true</quarkus.native.enabled>"
+            "</properties></profile></profiles></project>")
+        profile = {"gate": {"full": [{"name": "verify", "run": "./mvnw -B verify -Pcoverage"}]}}
+        self.assertEqual(ravend.native_gap(self.repo, profile), ["-Pimage-it em ."])
+        profile["gate"]["full"].append({"name": "native", "run": "./mvnw -B verify -Pimage-it"})
         self.assertEqual(ravend.native_gap(self.repo, profile), [])
 
     def test_a_ci_native_build_closes_the_native_gap(self):
@@ -870,6 +881,126 @@ jobs:
         self.assertEqual(drift, ["`mvn package [native]` (.github/workflows/ci.yml)",
                                  "`terraform fmt` (.github/workflows/ci.yml)"])
         self.assertIn("gate × CI", self.run_cli("doctor", "--no-probe").stdout)
+
+    SHELL_NOISE = """on:
+  pull_request:
+defaults:
+  run:
+    shell: bash
+    working-directory: app
+jobs:
+  check:
+    steps:
+      - run: |
+          mkdir -p "$HOME/.m2"
+          cat > "$HOME/.m2/settings.xml" <<'XML'
+          <settings><id>repo</id></settings>
+          XML
+          rel() {
+            local p
+            p=$(realpath -m "$1")
+            case "$p" in ..|../*) echo "outside" >&2; return 1 ;; esac
+          }
+          spec=$(rel "$SPEC")
+          if [ -n "$BASE" ]; then
+            echo "base"
+          elif [ "$EVENT" = pull_request ]; then
+            path=''
+          fi
+          { echo "spec=$spec"; } >> "$GITHUB_OUTPUT"
+          echo "$SUM  file" | sha256sum -c -
+          "$RUNNER_TEMP/specdiff" breaking "$BASE" "$SPEC"
+          lint-tool check src
+          echo "::error::wrong branch; pick main in Run workflow" && exit 1
+          ./mvnw -q org.apache.maven.plugins:maven-help-plugin:3.6.0:evaluate -Dexpression=x -DforceStdout
+          ./mvnw -B versions:set -DnewVersion="$RELEASE"
+          ./mvnw -B -U deploy -DskipTests
+          RED='[expect verify fail] red-case'
+          expect() { gh run view "$1" --json conclusion; }
+          expect "$RED / verify" failure
+          for i in 1 2 3; do [ -z "$i" ] && break; done
+          if (( major > 1
+                || (major == 1 && minor < 2) )); then
+            sha="$(gh api "repos/$REPO/git/tags" --jq '.sha')"
+          fi
+          widget-tool --version
+          case "$got" in ''|skipped) got=skipped ;; esac
+          if ! (cd "$pkg" && widget-tool test); then echo "failed"; fi
+"""
+
+    def write_workflow(self, name, text, repo=None):
+        folder = (repo or self.repo) / ".github" / "workflows"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+
+    def drift_with(self, *gate_runs):
+        return ravend.ci_drift(self.repo, {"gate": {"full": [{"name": "s", "run": r} for r in gate_runs]}})
+
+    def test_shell_around_the_commands_is_not_taken_for_a_command(self):
+        self.write_workflow("ci.yml", self.SHELL_NOISE)
+        self.assertEqual(self.drift_with("./mvnw verify"), ["`specdiff breaking` (.github/workflows/ci.yml)",
+                                                            "`lint-tool check` (.github/workflows/ci.yml)",
+                                                            "`widget-tool test` (.github/workflows/ci.yml)"])
+
+    def test_wrapped_tools_and_scripted_gate_steps_cover_what_ci_runs(self):
+        self.write_workflow("ci.yml", "on: [pull_request]\njobs:\n  c:\n    steps:\n"
+                            "      - run: flutter analyze\n      - run: actionlint\n      - run: helm lint chart\n"
+                            "      - run: specdiff breaking a.yaml b.yaml\n")
+        script = Path(self.tmp.name) / "breaking.sh"
+        script.write_text("#!/usr/bin/env bash\nset -euo pipefail\nspecdiff breaking \"$1\" api.yaml\n")
+        self.assertEqual(self.drift_with(
+            "fvm flutter analyze",
+            'docker run --rm -v "$PWD:/repo:ro" -w /repo acme/actionlint:1.7.7 -no-color',
+            "docker run --rm -v $PWD:/apps alpine/helm:3.17 lint chart",
+            f"bash {script} {{base}}"), [])
+
+    def test_a_reusable_workflow_counts_only_where_it_is_called(self):
+        self.write_workflow("build.yml", "on:\n  workflow_call:\n    inputs:\n      spec:\n        type: string\n"
+                            "jobs:\n  b:\n    steps:\n      - run: ./mvnw -B verify\n")
+        self.assertTrue(ravend.ci_workflows(self.repo)[0]["reusable"])
+        self.assertEqual(self.drift_with(), [])
+        self.write_workflow("ci.yml", "on: [pull_request]\njobs:\n  ci:\n    uses: ./.github/workflows/build.yml\n")
+        self.assertEqual(self.drift_with(), ["`mvn verify` (.github/workflows/ci.yml → .github/workflows/build.yml)"])
+
+    REUSABLE = """name: java
+on:
+  workflow_call:
+    inputs:
+      api-spec:
+        type: string
+        default: ''
+jobs:
+  verify:
+    if: ${{ !(inputs.self-test-only) }}
+    steps:
+      - run: ./mvnw -B -ntp -U verify
+  api:
+    if: inputs.api-spec != ''
+    steps:
+      - name: compare
+        if: github.event_name == 'pull_request'
+        run: specdiff breaking base.yaml "$SPEC"
+"""
+
+    def test_a_reusable_workflow_cloned_next_to_the_repo_is_read_with_the_jobs_the_caller_turns_on(self):
+        shared = Path(self.tmp.name) / "shared-ci"
+        self.write_workflow("java.yml", self.REUSABLE, repo=shared)
+        caller = "on: [pull_request]\njobs:\n  ci:\n    uses: acme/shared-ci/.github/workflows/java.yml@v1\n"
+        self.write_workflow("ci.yml", caller + "    secrets: inherit\n")
+        source = ".github/workflows/ci.yml → shared-ci/.github/workflows/java.yml"
+        self.assertEqual(self.drift_with(), [f"`mvn verify` ({source})"])
+        self.assertEqual(self.drift_with("./mvnw -q verify"), [])
+        self.write_workflow("ci.yml", caller + "    with:\n      api-spec: api.yaml\n")
+        self.assertEqual(self.drift_with("./mvnw -q verify"), [f"`specdiff breaking` ({source})"])
+
+    def test_doctor_says_when_a_called_workflow_cannot_be_read(self):
+        self.write_workflow("ci.yml", "on: [pull_request]\njobs:\n  ci:\n"
+                            "    uses: acme/not-cloned/.github/workflows/java.yml@v1\n")
+        self.assertEqual(ravend.ci_workflows(self.repo)[0]["unresolved"],
+                         ["acme/not-cloned/.github/workflows/java.yml@v1"])
+        out = self.run_cli("doctor", "--no-probe").stdout
+        self.assertIn("acme/not-cloned/.github/workflows/java.yml@v1", out)
+        self.assertNotIn("o gate full cobre o que o CI roda", out)
 
 
 MULTI_SPEC = """---

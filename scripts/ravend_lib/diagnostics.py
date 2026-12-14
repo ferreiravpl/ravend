@@ -12,7 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from .core import PLUGIN_ROOT, data_dir, load_json, load_profile, ravend_home, save_json
-from .detection import ci_workflows, detect
+from .detection import ci_workflows, detect, shell_commands
 from .mcp import integrations, mcp_servers
 
 # --------------------------------------------------------------------------- gate × CI
@@ -22,38 +22,98 @@ from .mcp import integrations, mcp_servers
 SETUP_WORDS = {"echo", "cd", "export", "mkdir", "cp", "mv", "rm", "ls", "cat", "curl", "wget", "sudo", "apt", "apt-get",
                "chmod", "set", "source", "printf", "tee", "test", "[", "true", "unzip", "tar", "if", "then", "else", "fi",
                "for", "do", "done", "while", "env", "sleep", "which", "git", "gh", "aws", "docker", "base64", "jq", "sed",
-               "awk", "grep", "eval", "kubectl", "pip", "pip3", "python", "python3", "node", "corepack", "sdk", "exit"}
+               "awk", "grep", "eval", "kubectl", "pip", "pip3", "python", "python3", "node", "corepack", "sdk", "exit",
+               "local", "return", "case", "esac", "elif", "function", "until", "in", "shift", "trap", "wait", "read",
+               "declare", "readonly", "exec", "realpath", "dirname", "basename", "sha256sum", "shasum", "touch", "ln",
+               "find", "xargs", "sort", "head", "tail", "wc", "tr", "cut", "date", "mktemp", "pwd", "pushd", "popd",
+               "break", "continue"}
+# Words that only start the real tool: `fvm flutter test` runs `flutter test`.
+WRAPPERS = {"npx", "pnpx", "bunx", "fvm"}
+# `docker run` options that take a value, to find the image (whose name is the tool it runs) after them.
+DOCKER_VALUE_FLAGS = {"-v", "--volume", "-w", "--workdir", "-e", "--env", "--env-file", "--entrypoint", "--network",
+                      "--net", "-u", "--user", "--name", "--platform", "-p", "--publish", "--mount", "-l", "--label",
+                      "-m", "--memory", "--cpus", "--add-host"}
+TOOL_ALIASES = {"mvnw": "mvn", "gradlew": "gradle", "tofu": "terraform"}
+VERSION_QUERY = {"--version", "--help"}
+CASE_LABEL_RE = re.compile(r"(?:^|;;|\bcase\s+\S+\s+in)\s*\(?[^\s()|;]*(?:\|[^\s()|;]*)*\)")
 SKIP_SUBCOMMANDS = {"terraform": {"init", "apply", "plan", "output", "workspace", "version"},
                     "helm": {"upgrade", "install", "package", "push", "registry", "repo", "dependency", "version"},
                     "npm": {"ci", "install", "i", "publish"}, "pnpm": {"install", "i", "publish"},
                     "yarn": {"install", "publish"}}
 MAVEN_PHASES = ["validate", "compile", "test-compile", "test", "package", "integration-test", "verify", "install", "deploy"]
+# install/deploy check nothing beyond verify: what they add is publishing, which the gate never does.
+MAVEN_LAST_CHECK = "verify"
+# Plugins that read or change the build itself (version queries, version bumps), not checks.
+MAVEN_TOOLING = ("help:", "versions:", "maven-help-plugin:", "versions-maven-plugin:")
 GRADLE_COVERS = {"build": {"build", "check", "test", "assemble", "compileJava", "compileTestJava"}, "check": {"check", "test"}}
 
 
 def _keys(cmd: str) -> set[str]:
-    return {k for part in re.split(r"&&|\|\||[|;]", cmd) for k in _segment_keys(part)}
+    return {k for part in _segments(cmd) for k in _segment_keys(part)}
+
+
+def _segments(cmd: str) -> list[str]:
+    """The commands of a shell line, split at `;`, `|`, `&&` and `||` outside quotes, arithmetic `(( ))` and
+    `case` labels (`a|b)`)."""
+    parts = re.split(r"""((?:"[^"]*"|'[^']*'))""", CASE_LABEL_RE.sub(" ", re.sub(r"\(\(.*\)\)", " ", cmd)))
+    out = [""]
+    for i, part in enumerate(parts):
+        pieces = [part] if i % 2 else re.split(r"&&|\|\||[|;]", part)
+        out[-1] += pieces[0]
+        out += pieces[1:]
+    return out
+
+
+def _docker_run_words(args: list[str]) -> list[str]:
+    """`docker run [options] image [args]` as the tool the image runs: `alpine/helm:3 lint` → `helm lint`."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in DOCKER_VALUE_FLAGS else 1
+    if i >= len(args):
+        return []
+    image = args[i].rsplit("/", 1)[-1].split("@")[0].split(":")[0]
+    return [image, *args[i + 1:]]
+
+
+def _words(cmd: str) -> list[str]:
+    """Shell words: a quoted part, spaces included, stays in its word (`X='a b'` is one word)."""
+    return re.findall(r"""(?:[^\s'"]+|'[^']*'|"[^"]*")+""", cmd)
+
+
+def _command_words(cmd: str) -> list[str]:
+    """Words of a command from the tool on: no variable assignments, subshell parentheses or `!`, no wrappers,
+    `docker run` unwrapped. A function definition (`name() {`) has none."""
+    words = [w for w in _words(cmd) if not re.match(r"^[A-Za-z_]\w*=", w)]
+    if words and words[0].endswith("()"):
+        return []
+    words = [w.lstrip("(").rstrip(")") for w in words]
+    words = [w for w in words if w and w != "!"]
+    while words and words[0] in WRAPPERS:
+        words = words[1:]
+    if words[:2] == ["docker", "run"]:
+        return _docker_run_words(words[2:])
+    return words
+
+
+def _tool(word: str) -> str:
+    """The command name: no quotes, no folder (`"$TMP/x"` → `x`), aliases resolved; "" when not a name."""
+    name = word.strip("'\"").rsplit("/", 1)[-1]
+    return TOOL_ALIASES.get(name, name) if re.match(r"^[A-Za-z][\w.+-]*$", name) else ""
 
 
 def _segment_keys(cmd: str) -> set[str]:
-    words = [w for w in cmd.split() if not re.match(r"^[A-Z_][A-Z0-9_]*=", w)]
-    if not words:
+    words = _command_words(cmd)
+    tool = _tool(words[0]) if words else ""
+    if not tool or tool in SETUP_WORDS or VERSION_QUERY & set(words):
         return set()
-    tool = words[0]
-    if tool in ("npx", "pnpx", "bunx") and len(words) > 1:
-        words = words[1:]
-        tool = words[0]
-    tool = {"./mvnw": "mvn", "mvnw": "mvn", "./gradlew": "gradle", "gradlew": "gradle", "tofu": "terraform"}.get(tool, tool)
     rest = [w for w in words[1:] if not w.startswith("-") and "=" not in w]
-    if tool in SETUP_WORDS or tool.startswith(("$", "#")):
-        return set()
     if tool == "mvn":
         profiles = sorted({p for w in words if w.startswith("-P") for p in w[2:].split(",") if p}
                           | ({"native"} if any(re.match(r"-D(native|quarkus\.native\.enabled=true|quarkus\.package\.type=native)", w)
                                                for w in words) else set()))
         tag = f" [{','.join(profiles)}]" if profiles else ""
-        phases = [w for w in rest if w in MAVEN_PHASES]
-        keys = {f"mvn {w}{tag}" for w in rest if ":" in w and not w.startswith("$")}
+        phases = [_checking_phase(w) for w in rest if w in MAVEN_PHASES]
+        keys = {f"mvn {w}{tag}" for w in rest if ":" in w and not w.startswith("$") and not _maven_tooling(w)}
         return keys | ({f"mvn {max(phases, key=MAVEN_PHASES.index)}{tag}"} if phases else set())
     if tool == "gradle":
         return {f"gradle {w.split(':')[-1]}" for w in rest if re.match(r"^[\w:-]+$", w)}
@@ -63,6 +123,15 @@ def _segment_keys(cmd: str) -> set[str]:
     if sub in SKIP_SUBCOMMANDS.get(tool, set()):
         return set()
     return {f"{tool} {sub}".strip()}
+
+
+def _checking_phase(phase: str) -> str:
+    last = MAVEN_PHASES.index(MAVEN_LAST_CHECK)
+    return phase if MAVEN_PHASES.index(phase) <= last else MAVEN_LAST_CHECK
+
+
+def _maven_tooling(goal: str) -> bool:
+    return any(goal.startswith(t) or f":{t}" in goal for t in MAVEN_TOOLING)
 
 
 def _covered(key: str, gate_keys: set[str]) -> bool:
@@ -85,36 +154,83 @@ def _covered(key: str, gate_keys: set[str]) -> bool:
     return False
 
 
+def _ci_commands(root: Path) -> list[tuple[str, str]]:
+    """(command, where it comes from) of what CI runs. A reusable workflow counts only where a workflow calls it."""
+    out = []
+    for wf in ci_workflows(root):
+        if not wf["reusable"]:
+            out += [(cmd, wf["file"]) for cmd in wf["runs"]]
+        for called in wf["called"]:
+            out += [(cmd, f"{wf['file']} → {called['file']}") for cmd in called["runs"]]
+    return out
+
+
+def _script_keys(cwd: Path, run: str) -> set[str]:
+    """Keys of a gate step that runs a script (`bash <file> ...`): what the script runs."""
+    words = run.split()
+    if len(words) < 2 or words[0] not in ("bash", "sh"):
+        return set()
+    script = Path(os.path.expanduser(words[1]))
+    script = script if script.is_absolute() else cwd / script
+    if not script.is_file():
+        return set()
+    return {k for cmd in shell_commands(script.read_text(errors="replace").splitlines()) for k in _keys(cmd)}
+
+
+def _gate_full_steps(profile: dict) -> list[dict]:
+    return (profile.get("gate") or {}).get("full") or []
+
+
 def ci_drift(root: Path, profile: dict) -> list[str]:
     """CI commands (tool + subcommand) that no gate.full step runs."""
-    gate_keys = {k for step in (profile.get("gate") or {}).get("full") or [] for k in _keys(step.get("run") or "")}
+    gate_keys = {k for step in _gate_full_steps(profile)
+                 for k in _keys(step.get("run") or "") | _script_keys(root / step.get("cwd", "."), step.get("run") or "")}
     missing: dict[str, str] = {}
-    for wf in ci_workflows(root):
-        for cmd in wf["runs"]:
-            for key in _keys(cmd):
-                if not _covered(key, gate_keys):
-                    missing.setdefault(key, wf["file"])
+    for cmd, source in _ci_commands(root):
+        for key in _keys(cmd):
+            if not _covered(key, gate_keys):
+                missing.setdefault(key, source)
     return [f"`{k}` ({f})" for k, f in missing.items()]
+
+
+def unread_ci(root: Path) -> list[str]:
+    """Reusable workflows the CI calls that are neither in this repo nor cloned next to it."""
+    return [call for wf in ci_workflows(root) for call in wf["unresolved"]]
 
 
 def native_gap(root: Path, profile: dict) -> list[str]:
     """Modules whose build has a native profile while neither gate.full nor CI builds the native image:
     a failure only the native image has (reflection, resources) would first show in production."""
-    shipping = [m["path"] for m in detect(root)["modules"] if "native" in (m.get("signals") or [])]
-    gate_runs = [step.get("run") or "" for step in (profile.get("gate") or {}).get("full") or []]
-    ci_runs = [cmd for wf in ci_workflows(root) for cmd in wf["runs"]]
-    if any(_builds_native(cmd) for cmd in gate_runs + ci_runs):
+    shipping = [m for m in detect(root)["modules"] if m.get("native_profiles")]
+    native_ids = {"native"} | {p for m in shipping for p in m["native_profiles"]}
+    runs = [step.get("run") or "" for step in _gate_full_steps(profile)] + [cmd for cmd, _ in _ci_commands(root)]
+    if any(_builds_native(cmd, native_ids) for cmd in runs):
         return []
-    return shipping
+    return [f"-P{m['native_profiles'][0]} em {m['path']}" for m in shipping]
 
 
-def _builds_native(cmd: str) -> bool:
-    return any("native" in key.partition("[")[2].rstrip("]").split(",") for key in _keys(cmd))
+def _builds_native(cmd: str, native_ids: set[str]) -> bool:
+    return any(native_ids & set(key.partition("[")[2].rstrip("]").split(",")) for key in _keys(cmd))
 
 # --------------------------------------------------------------------------- doctor
 
 def _check(name: str, ok: bool | None, detail: str, fix: str = "") -> dict:
     return {"check": name, "status": "ok" if ok else ("warn" if ok is None else "fail"), "detail": detail, "fix": fix}
+
+
+def _ci_checks(root: Path, profile: dict) -> list[dict]:
+    drift, unread = ci_drift(root, profile), unread_ci(root)
+    checks = []
+    if drift or not unread:
+        checks.append(_check("gate × CI", not drift or None,
+                             "o CI roda e o gate full não: " + ", ".join(drift[:6]) if drift else
+                             "o gate full cobre o que o CI roda",
+                             "inclua esses passos no gate.full (rode /ravend:init → comandos do gate) para "
+                             "não descobrir o vermelho só no PR" if drift else ""))
+    if unread:
+        checks.append(_check("gate × CI", None, "o CI chama workflows que não dá para ler daqui: " + ", ".join(unread),
+                             "clone o repositório deles ao lado deste para o doctor conferir o que eles rodam"))
+    return checks
 
 
 def _plugin_manifest() -> dict:
@@ -269,18 +385,13 @@ def doctor(root: Path | None, probe: bool = True) -> list[dict]:
             checks.append(_check(f"gate {mode}", not missing, "; ".join(missing) or f"{len(steps)} passo(s)",
                                  "corrija o comando no profile.json ou rode /ravend:init" if missing else ""))
         if ci_workflows(root):
-            drift = ci_drift(root, profile)
-            checks.append(_check("gate × CI", not drift or None,
-                                 "o gate full cobre o que o CI roda" if not drift else
-                                 "o CI roda e o gate full não: " + ", ".join(drift[:6]),
-                                 "inclua esses passos no gate.full (rode /ravend:init → comandos do gate) para "
-                                 "não descobrir o vermelho só no PR" if drift else ""))
+            checks += _ci_checks(root, profile)
         native = native_gap(root, profile)
         if native:
             checks.append(_check("native", None, "o build tem perfil native (" + ", ".join(native) +
                                  ") e nem o gate full nem o CI constroem a imagem",
-                                 "inclua no gate.full um passo com os testes de integração no native "
-                                 "(ex.: `./mvnw verify -Pnative`): uma falha só do native aparece em produção"))
+                                 "inclua no gate.full um passo que rode os testes de integração com esse perfil "
+                                 "(ex.: `./mvnw verify -P<perfil>`): uma falha só do native aparece em produção"))
         chosen = integrations(profile)
         if chosen:
             known = {r["name"]: r for r in mcp_servers(root, probe=probe)}

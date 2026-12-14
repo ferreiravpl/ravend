@@ -2,6 +2,12 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.14
+- `doctor`, gate × CI: segue os workflows reutilizáveis que o CI chama (deste repositório ou de um repositório clonado ao lado) e confere só os jobs que rodam para quem chama; quando não consegue ler um deles, avisa em vez de dizer que está tudo coberto.
+- `doctor`, gate × CI: para de tomar heredoc, funções do próprio script, `case`, `(( ))`, `defaults.run`, mensagens entre aspas, `--version` e etapas de publicação do Maven (`deploy`, `help:evaluate`, `versions:set`) por comandos do CI. Um workflow só `workflow_call` não conta mais como o CI do repositório.
+- `doctor`, gate × CI: `fvm flutter …`, `docker run <imagem> …` e um passo do gate que roda um script (`bash <arquivo>`) contam como o comando que executam.
+- `doctor`, native: acha o perfil native pelo que ele liga (`quarkus.native.enabled`, `quarkus.package.type=native`) ou pelo id, qualquer que seja o nome (ex.: `native-it`), e mostra o perfil no aviso.
+
 ## 0.6.13
 - Correção pequena: o gate fast roda sobre tudo o que mudou desde a última verificação, commitado ou não. Antes, depois do commit ele não achava arquivo alterado e a correção voltava como vermelha.
 
