@@ -204,7 +204,7 @@ Uma lista de comandos **do próprio projeto** em `profile.json`. O Ravend decide
 5. **Relatório:** só as linhas com cara de erro (até 25) e o final da saída.
 6. **Estado:** `state/<pasta>/last-gate-<modo>.json` e, se passou, a impressão digital em `green.json`.
 
-**Gate × CI:** `detection.ci_workflows` lê os `run:` dos workflows do GitHub Actions (sem dependência de YAML) e o `doctor` compara ferramenta + subcomando (com o perfil Maven, como `-Dnative`) com os passos do `gate.full`, avisando o que só o CI roda. Também avisa (`native_gap`) quando um módulo tem perfil `native` no pom e nem o gate full nem o CI constroem a imagem native: uma falha só do native (reflexão, recursos) apareceria em produção.
+**Gate × CI:** `detection.ci_workflows` lê os workflows do GitHub Actions (sem dependência de YAML): os `run:` como linhas de shell (`shell_commands` descarta comentários, corpo de heredoc e chamadas às funções do próprio script), os gatilhos (um workflow só `workflow_call` não é o CI do repositório) e os workflows reutilizáveis que cada job chama, lidos deste repositório ou de um clone do repositório deles ao lado, só com os jobs que rodam para quem chama (um job com `if: inputs.x != ''` fica de fora quando o `with:` não passa `x`). O `doctor` compara ferramenta + subcomando (com o perfil Maven, como `-Dnative`; sem wrappers como `fvm` e `docker run <imagem>`; um passo `bash <script>` vale pelo que o script roda) com os passos do `gate.full`, avisando o que só o CI roda e os workflows chamados que não conseguiu ler. Também avisa (`native_gap`) quando um módulo tem perfil native no pom (`detection.native_profiles`: pelo id ou pelo que o perfil liga) e nem o gate full nem o CI constroem a imagem native: uma falha só do native (reflexão, recursos) apareceria em produção.
 
 Passos com `needs_app` sobem a aplicação (`profile.app`), esperam o healthcheck e derrubam no fim. Para não disputar portas, o gate segura o lock `state/app.lock` enquanto a app roda, e `app start` recusa se a app de outra pasta ainda está viva.
 
@@ -257,10 +257,10 @@ Prós: vários devs no mesmo repo sem conflito nem lixo no git; cada um com seus
 | `core.py` | Identidade do projeto, pastas de dados, JSON/perfil, git, locks, impressão digital | `project_id`, `data_dir`, `state_dir`, `file_lock`, `load_profile`, `changed_files`, `tree_fingerprint` |
 | `gating.py` | Quality gate e ciclo de vida da app | `resolve_step`, `run_cmd`, `failure_excerpt`, `gate`, `app_start`, `app_owner`, `app_stop` |
 | `mcp.py` | MCPs do dev, papéis, permissões por etapa | `ROLES`, `mcp_servers`, `integrations`, `integration_tools`, `local_mcp_config` |
-| `detection.py` | Detecção de stacks (incl. Terraform, Helm), workflows de CI e repos irmãos para o `init` | `detect`, `ci_workflows`, `workflow_runs`, `sibling_repos` |
+| `detection.py` | Detecção de stacks (incl. Terraform, Helm), workflows de CI e repos irmãos para o `init` | `detect`, `native_profiles`, `ci_workflows`, `workflow_runs`, `shell_commands`, `sibling_repos` |
 | `flow.py` | Specs (incluindo multi-repo), máquina de estados, áreas de risco e registros | `next_action`, `spec_on_branch`, `spec_repos`, `task_meta`, `approved_repos`, `spec_fingerprints`, `risk_hits`, `approve_spec`, `ship_spec`, `mark_task_done`, `record_verify`, `record_review`, `added_comments`, `comments_report`, `set_spec_status`, `status` |
 | `ci.py` | CI do PR depois do ship (via `gh`) | `ci_check`, `classify`, `pending_reviews`, `answer_reviews`, `record_ci` |
-| `diagnostics.py` | `ravend doctor`, incluindo gate × CI e native, e a checagem de versão publicada | `doctor`, `print_doctor`, `ci_drift`, `native_gap`, `available_update`, `changes_since` |
+| `diagnostics.py` | `ravend doctor`, incluindo gate × CI e native, e a checagem de versão publicada | `doctor`, `print_doctor`, `ci_drift`, `unread_ci`, `native_gap`, `available_update`, `changes_since` |
 | `hooks.py` | Os hooks e o guarda de comandos | `hook_session_start`, `hook_pre_edit`, `hook_pre_command`, `command_denial`, `push_denial`, `related_repos`, `hook_post_edit`, `hook_stop` |
 | `cli.py` | `argparse` (ajuda em pt-BR) e despacho; `hook` e `auto` são roteados antes do parse | `build_parser`, `main`, `install_cli` |
 
