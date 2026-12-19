@@ -51,6 +51,7 @@ Where the repository has no formatter deciding it:
 - **Behavior**, or a **rule** every element of a declarative artifact (OpenAPI, schema, config, catalog) must follow: naming, error format, required headers, bounds declared, examples valid against their schema.
 - **Never a hand-kept copy of the artifact** (a per-endpoint table of statuses and codes, the values of a config file restated in code): every change goes in two places and the test only proves the copy matches. Compatibility belongs to the diff tool (oasdiff, schema registry, golden fixtures). An exact inventory (the list of endpoints) only when the AC is that inventory.
 - **Never prose**: descriptions, docs, comments or log wording. Rewording breaks the test, and an implementation that violates the sentence still passes. A rule only an implementation can honor is proven by that implementation's tests — now, or in the story that builds it.
+- **A value carried from elsewhere** (trace id, correlation id, the caller's identity) is proven with a known input and the exact value — send a `traceparent` with a fixed trace id and assert the body has that id. A format check (`^[0-9a-f]{32}$`) passes with a value from anywhere.
 - **No domain logic in tests**: never reimplement a business algorithm (check digits, pricing, tax) to validate fixtures or compute expected values. Use the production code when it exists, otherwise known-good literals.
 
 ## Tests

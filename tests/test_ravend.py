@@ -440,6 +440,34 @@ class Flow(FlowBase):
         self.assertEqual((second["self"], second["lenses"]), (True, ["security"]))
         self.assertIn("conferência do orquestrador", (self.data / "specs" / "s" / "review-2.md").read_text())
 
+    def test_a_review_holds_for_the_code_handed_to_the_reviewer_when_fixed_before_it_is_recorded(self):
+        self.write_spec()
+        for t in ("T1", "T2"):
+            self.run_cli("task", "done", "s", t)
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "s")
+        self.run_cli("review", "comments", "s")
+        (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a + b; // kept\n")
+        review = {"findings": [{"severity": "P1", "file": "src/sum.js", "title": "restating comment"}]}
+        res = self.run_cli("review", "record", "s", stdin=json.dumps(review))
+        self.assertIn("CHANGES_REQUESTED", res.stdout)
+        self.assertIn("o código mudou depois", res.stdout)
+        self.assertEqual((self.nxt()["action"], self.nxt().get("light")), ("verify", True))
+        self.light_gate()
+        self.assertEqual((self.nxt()["action"], self.nxt().get("self_check")), ("review", True))
+
+    def test_a_handed_over_code_older_than_the_last_verify_is_not_the_reviewed_code(self):
+        self.write_spec()
+        for t in ("T1", "T2"):
+            self.run_cli("task", "done", "s", t)
+        self.run_cli("review", "comments", "s")
+        (self.repo / "src" / "sum.js").write_text("export const sum = (a, b) => a + b; // kept\n")
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "s")
+        res = self.run_cli("review", "record", "s", stdin='{"findings": []}')
+        self.assertNotIn("o código mudou depois", res.stdout)
+        self.assertEqual(self.nxt()["action"], "ship")
+
     def test_a_red_fast_gate_on_a_small_fix_is_a_fix_round(self):
         self.write_spec()
         self.verified_and_reviewed({"findings": []})

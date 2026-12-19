@@ -2,6 +2,12 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.18
+- Review: o registro vale para o código entregue ao reviewer; uma correção aplicada antes de registrar não apaga os achados e passa pela conferência da correção.
+- Ship: a descrição de um PR já aberto é atualizada pela API do GitHub e conferida depois (o `gh pr edit` às vezes termina sem mudar nada).
+- Quarkus: `Guard` da SmallRye montado em código precisa de nome, senão o `resetAll()` dos testes não fecha o circuito dele.
+- Testes: um valor que vem de outro lugar (trace id, id de correlação, identidade de quem chama) é provado com uma entrada conhecida e o valor exato, não só o formato.
+
 ## 0.6.17
 - Spec: num contrato (API, evento, schema), lista cada conceito compartilhado com outro serviço (formato de id, enums e códigos, endereço, erro, dono de cada número) e confere contra os contratos dos outros repositórios (main e PRs abertos), o que as libs compartilhadas respondem e a arquitetura; divergência ou falta de definição vira observação na spec e no PR, sem bloquear.
 - Review: a lente de contrato e o reviewer conferem esses conceitos contra os outros serviços sempre que o diff mexe num contrato, com ou sem área de risco no perfil.

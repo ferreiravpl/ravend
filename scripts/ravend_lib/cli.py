@@ -234,7 +234,9 @@ def _record(args: argparse.Namespace, root: Path) -> int:
             entry = record_review(root, args.slug, json.loads(match.group(0)))
             print(f"[ravend] review {entry['n']} registrado: {entry['verdict']}"
                   f" ({len(entry['blocking'])} P0/P1, {entry['p2']} P2) → "
-                  f"{d / 'specs' / args.slug / ('review-%d.md' % entry['n'])}")
+                  f"{d / 'specs' / args.slug / ('review-%d.md' % entry['n'])}"
+                  + ("\n[ravend] registrado sobre o código que o reviewer leu: o código mudou depois, e o `next` "
+                     "trata a diferença como correção" if entry.get("changed_since") else ""))
         return 0
     except FlowError as exc:
         print(f"[ravend] {exc}", file=sys.stderr)
