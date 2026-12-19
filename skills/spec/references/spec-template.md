@@ -24,6 +24,7 @@ created: <YYYY-MM-DD>
 - Affected: <module/file list>
 - Contracts: <endpoint, DTO, event, DB schema/migration, infra resource changes>
 - Depends on: <related repo + what must exist there first, if any>
+- Shared with other services: <concept — sources checked — same | differs (observation) | undefined (observation)>
 - Decisions: <choice — reason — rejected alternative>
 
 ## Out of scope
@@ -33,7 +34,7 @@ created: <YYYY-MM-DD>
 - <assumption the implementation relies on>
 
 ## Open questions
-- <only if any; blocking ones are prefixed with BLOCKING:>
+- <only if any; blocking ones are prefixed with BLOCKING:, cross-service differences with OBSERVATION:>
 
 ## Tasks
 - [ ] T1: <title> — files: <paths> — proves: AC1 — deps: none

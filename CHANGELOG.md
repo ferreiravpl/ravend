@@ -2,6 +2,10 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.17
+- Spec: num contrato (API, evento, schema), lista cada conceito compartilhado com outro serviço (formato de id, enums e códigos, endereço, erro, dono de cada número) e confere contra os contratos dos outros repositórios (main e PRs abertos), o que as libs compartilhadas respondem e a arquitetura; divergência ou falta de definição vira observação na spec e no PR, sem bloquear.
+- Review: a lente de contrato e o reviewer conferem esses conceitos contra os outros serviços sempre que o diff mexe num contrato, com ou sem área de risco no perfil.
+
 ## 0.6.16
 - Quarkus: filtro que lê as anotações do método do recurso chama `getResourceMethod()` no próprio corpo (senão elas somem no native), autorização fecha por padrão, `HttpClient` do JDK fixado em HTTP/1.1, `@Singleton` para bean com método `final`, recusa de entrada não confiável em DEBUG; snippets de IT de startup, de regra ArchUnit do filtro e de checagem de config sobre o `SmallRyeConfig` real.
 - Testes com recurso compartilhado (banco, fila, identidade falsa) limpam o estado num `@BeforeEach` e esperam com limite.
