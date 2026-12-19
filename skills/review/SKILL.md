@@ -26,7 +26,7 @@ Call the `ravend:reviewer` agent (fresh context = no implementer bias). Prompt i
 - the comments list: `<data_dir>/specs/<slug>/comments.md` (general reviewer only)
 - project notes `<data_dir>/project.md` and knowledge index `<data_dir>/knowledge/index.md` (if present)
 - integration findings gathered above (if any)
-- related repositories (`$RV project` → `related_repos`), read-only, when the change depends on their contracts
+- related repositories (`$RV project` → `related_repos`), read-only, when the change depends on their contracts — and always when the diff writes or changes an API, event or schema contract, lenses or not
 With lenses, dispatch **two** reviewers in parallel: the general one above, and one more `ravend:reviewer` focused only on the lenses — give it the lens names, the risky files from `risk` and [references/lenses.md](references/lenses.md). Merge both JSONs: concatenate findings (drop exact duplicates), `"lenses"` = the lenses the specialist reported as checked.
 Each agent returns a JSON object (verdict + findings [+ lenses]).
 
