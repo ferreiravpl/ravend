@@ -2,6 +2,9 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.19
+- Spec: um repositório que só consome uma versão publicada de outro (lib no Maven, npm ou pub) não entra na mesma spec; a mudança da lib tem a própria spec e PR, e a do consumidor depende da release.
+
 ## 0.6.18
 - Review: o registro vale para o código entregue ao reviewer; uma correção aplicada antes de registrar não apaga os achados e passa pela conferência da correção.
 - Ship: a descrição de um PR já aberto é atualizada pela API do GitHub e conferida depois (o `gh pr edit` às vezes termina sem mudar nada).
