@@ -13,13 +13,16 @@ A lens is an extra checklist for a risk area (`profile.risk[].lenses`). `ravend 
 - No external call (HTTP, broker, provider) while a DB transaction is open.
 - Message consumers: duplicate, out-of-order and replayed messages handled; transient vs permanent errors distinguished (retry with backoff vs dead-letter).
 - Timers/jobs persisted, not in-memory schedulers; time read from an injectable clock.
+- Paths throttled by time (periodic refresh, on-demand refresh, retry pause) keep their own window: one path resetting the other's timer delays the urgent one (a key published right after a periodic read refused until the pause ends).
+- A pause or circuit triggered by one dependency stops only the work that calls it (per queue/handler), unless the story asks for a global stop.
 
 ## security
-- AuthN/AuthZ on every new endpoint, including admin routes and object ownership checks (IDOR).
+- AuthN/AuthZ on every new endpoint, including admin routes and object ownership checks (IDOR). Authorization fails closed: an endpoint missing the role annotation (and not marked public) is refused, never open to every authenticated caller.
+- Framework-specific detection is checked against the framework's documented trigger, not inferred from JVM tests: an annotation read only through reflection the native build never registered passes every JVM test and opens or closes routes in production.
 - Input validation at the boundary; no injection (SQL, command, template, header).
 - Secrets only from the secret store; none in code, logs, test fixtures or error messages.
 - Rate limits / abuse paths on login, OTP and other enumerable endpoints — and only those the story or the architecture lists: a limit or block nobody asked for that can refuse legitimate users (many clients behind one carrier NAT) is a finding asking for a decision.
-- Defensive reactions (reused token revoking a session, lockout, refused forgery) leave a trace — a log with ids only, or a metric — or production cannot tell an attack from a buggy client.
+- Defensive reactions (reused token revoking a session, lockout, refused forgery) leave a trace — a log with ids only, or a metric — or production cannot tell an attack from a buggy client. Per-request refusals of input anyone can send stay at DEBUG or in a metric: at INFO/WARN the attacker controls the log volume.
 - Request body size bounded on public endpoints: framework defaults are megabytes, read into memory before any validation or limit.
 - Signed tokens are verified with the published key their `kid` names (key rotation keeps both published); anything derived from a session or grant (access token, link, code) expires no later than it.
 

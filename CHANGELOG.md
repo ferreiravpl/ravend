@@ -2,6 +2,13 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.16
+- Quarkus: filtro que lê as anotações do método do recurso chama `getResourceMethod()` no próprio corpo (senão elas somem no native), autorização fecha por padrão, `HttpClient` do JDK fixado em HTTP/1.1, `@Singleton` para bean com método `final`, recusa de entrada não confiável em DEBUG; snippets de IT de startup, de regra ArchUnit do filtro e de checagem de config sobre o `SmallRyeConfig` real.
+- Testes com recurso compartilhado (banco, fila, identidade falsa) limpam o estado num `@BeforeEach` e esperam com limite.
+- Review: confere cada regra de negócio da história, pergunta se algum teste falha sem a linha que protege, recusa teste que copia o framework em vez de rodá-lo e cobra IT do que só funciona ligado (checagem de subida, filtro, registro).
+- Lentes: autorização que fecha por padrão, detecção de build do framework (native) conferida contra o gatilho documentado, janelas de tempo que não atrasam umas às outras e pausa só do que depende da dependência fora.
+- Clean code: `Optional` só como retorno; o porquê de um membro vai no doc comment dele, não num `//`.
+
 ## 0.6.15
 - Spec empilhada: uma spec começada da branch de outra spec ainda aberta é comparada com essa branch (gate full, review, comentários e base do PR), sem configurar nada. Volta para a main quando a spec-pai termina ou a branch dela sai do origin depois do PR. `base: <branch>` no frontmatter escolhe à mão.
 - Trazer a main para a branch (merge ou rebase) não pede outro review quando o diff da spec é o mesmo; só o gate full roda de novo, no código combinado.
