@@ -217,9 +217,14 @@ def _continues(block: dict, row: dict) -> bool:
 
 
 def comments_report(root: Path, slug: str) -> tuple[Path, int]:
-    """Writes comments.md next to the spec: the comments each repo of the spec adds since its base branch."""
+    """Writes comments.md next to the spec: the comments each repo of the spec adds since its base branch. It runs
+    right before the reviewer is dispatched, so it also keeps which code the reviewer is handed."""
     d = data_dir(root)
     repos, _ = spec_repos(root, _read(_require_spec(d, slug)))
+    st = spec_state(d, slug)
+    st["handed_to_reviewer"] = {"fingerprints": spec_fingerprints(repos), "diffs": spec_diffs(repos),
+                                "verifications": len(st["verify"])}
+    _save_spec_state(d, slug, st)
     sections, total = [], 0
     for repo in repos:
         found = _repo_comments(repo["root"])
@@ -545,16 +550,22 @@ def record_review(root: Path, slug: str, raw: dict) -> dict:
     blocking = sorted({f"{f.get('file', '?')} — {f.get('title', '')}" for f in findings
                        if f.get("severity") in ("P0", "P1")})
     verdict = "CHANGES_REQUESTED" if blocking else "APPROVED"
-    fps = spec_fingerprints(repos)
     st = spec_state(d, slug)
+    current = spec_fingerprints(repos)
+    reviewed = None if self_check else _handed_to_reviewer(st)
+    fps = reviewed["fingerprints"] if reviewed else current
+    diffs = reviewed["diffs"] if reviewed else spec_diffs(repos)
+    st.pop("handed_to_reviewer", None)
     same_code = st["reviews"] and record_fingerprints(st["reviews"][-1], repos[0]["project_id"]) == fps
     n = st["reviews"][-1]["n"] if same_code else len(st["reviews"]) + 1
     lenses = sorted({str(x).strip().lower() for x in (raw.get("lenses") or []) if str(x).strip()})
-    entry = {"n": n, "fingerprints": fps, "diffs": spec_diffs(repos), "verdict": verdict, "blocking": blocking, "lenses": lenses,
+    entry = {"n": n, "fingerprints": fps, "diffs": diffs, "verdict": verdict, "blocking": blocking, "lenses": lenses,
              "p2": sum(1 for f in findings if f.get("severity") == "P2"),
              "at": datetime.now().isoformat(timespec="seconds"), "raw": raw}
     if self_check:
         entry["self"] = True
+    if fps != current:
+        entry["changed_since"] = True
     if same_code:
         st["reviews"][-1] = entry
     else:
@@ -563,6 +574,16 @@ def record_review(root: Path, slug: str, raw: dict) -> dict:
         _render_review(n, verdict, findings, str(raw.get("summary") or ""), raw), encoding="utf-8")
     _save_spec_state(d, slug, st)
     return entry
+
+
+def _handed_to_reviewer(st: dict) -> dict | None:
+    """The code `review comments` handed to the reviewer, unless a verification was recorded after it (then that
+    handover was not the review's): a review holds for what the reviewer read, even if a fix landed before it was
+    recorded."""
+    handed = st.get("handed_to_reviewer")
+    if not handed or handed.get("verifications") != len(st["verify"]):
+        return None
+    return handed
 
 
 def _trailing(items: list, pred) -> int:
