@@ -184,6 +184,16 @@ def _closest_parent(root: Path, project_base: str, branches: list[str]) -> str |
 
 # --------------------------------------------------------------------------- changes & fingerprint
 
+def change_start(root: Path, base: str) -> str | None:
+    """Where the branch's own change starts: its merge base with the base branch or with the base's copy on origin,
+    whichever is newer. Merging origin/<base> without updating the local <base> then leaves the change as it was."""
+    refs = [base]
+    remote = f"origin/{base}"
+    if not base.startswith("origin/") and git(["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}"], root):
+        refs.append(remote)
+    return git(["merge-base", "HEAD", *refs], root)
+
+
 def changed_files(root: Path, scope: str, profile: dict | None, since: str | None = None) -> list[str]:
     """Files changed in the working tree, plus the branch's commits (scope "branch") or everything since a
     recorded tree (`since`, committed or not)."""
@@ -196,8 +206,7 @@ def changed_files(root: Path, scope: str, profile: dict | None, since: str | Non
     if since:
         files.update((git(["diff", "--name-only", since], root) or "").splitlines())
     if scope == "branch" and has_head:
-        base = base_branch(root, profile)
-        mb = git(["merge-base", "HEAD", base], root)
+        mb = change_start(root, base_branch(root, profile))
         if mb:
             files.update((git(["diff", "--name-only", mb, "HEAD"], root) or "").splitlines())
     return sorted(f for f in files if f and not _is_ide_file(f))
@@ -232,7 +241,7 @@ def diff_fingerprint(root: Path, profile: dict | None) -> str | None:
     if git(["branch", "--show-current"], root) == base:
         return None
     tree = tree_fingerprint(root)
-    start = git(["merge-base", "HEAD", base], root)
+    start = change_start(root, base)
     patch = git(["diff", "--no-color", "--no-ext-diff", start, tree], root) if tree and start else None
     if not patch:
         return None

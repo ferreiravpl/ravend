@@ -8,7 +8,7 @@ import shlex
 from datetime import datetime
 from pathlib import Path
 
-from .core import (_frontmatter, _read, base_branch, changed_files, data_dir, diff_fingerprint, git, load_json, load_profile, project_id, ravend_home,
+from .core import (_frontmatter, _read, base_branch, change_start, changed_files, data_dir, diff_fingerprint, git, load_json, load_profile, project_id, ravend_home,
                    repo_root, save_json, state_dir, tree_fingerprint)
 from .gating import _matches
 from .mcp import integrations
@@ -239,7 +239,7 @@ def comments_report(root: Path, slug: str) -> tuple[Path, int]:
 
 def _repo_comments(repo_root: Path) -> list[dict]:
     base = base_branch(repo_root, load_profile(repo_root))
-    return added_comments(repo_root, git(["merge-base", "HEAD", base], repo_root) or "HEAD")
+    return added_comments(repo_root, change_start(repo_root, base) or "HEAD")
 
 
 def spec_file(d: Path, slug: str) -> Path:
