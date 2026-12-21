@@ -2,6 +2,9 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.20
+- Trazer a `origin/main` para a branch sem atualizar a `main` local não faz mais o gate, o review e a lista de comentários contarem as mudanças da `main` como da spec: a mudança começa na base mais nova entre a `main` local e a do `origin`. O review aprovado continua valendo, também nos repositórios de uma spec multi-repo.
+
 ## 0.6.19
 - Spec: um repositório que só consome uma versão publicada de outro (lib no Maven, npm ou pub) não entra na mesma spec; a mudança da lib tem a própria spec e PR, e a do consumidor depende da release.
 

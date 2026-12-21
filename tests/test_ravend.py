@@ -1141,6 +1141,27 @@ class StackedSpecs(FlowBase):
         self.run_cli("verify", "record", "child")
         self.assertEqual(ravend.next_action(self.repo, "child")["action"], "review")
 
+    def test_merging_origin_main_with_a_stale_local_main_keeps_the_change_and_its_review(self):
+        origin = Path(self.tmp.name) / "origin.git"
+        sh(f"git init -q --bare {origin} && git remote add origin {origin} && git push -q origin main", self.repo)
+        profile = ravend.load_json(self.data / "profile.json")
+        self.data = ravend.data_dir(self.repo)  # the project id now comes from the remote
+        ravend.save_json(self.data / "profile.json", profile)
+        self.add_spec("child")
+        self.branch_with_file("child")
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "child")
+        self.run_cli("review", "record", "child", stdin='{"verdict": "APPROVED", "findings": []}')
+        sh("git switch -q main", self.repo)
+        (self.repo / "src" / "other.js").write_text("export const other = 2;\n")
+        commit_all(self.repo, "other")
+        sh("git push -q origin main && git reset -q --hard HEAD~1", self.repo)
+        sh("git switch -q feat/child && git -c user.email=t@t -c user.name=t merge -q --no-edit origin/main", self.repo)
+        self.assertEqual(ravend.changed_files(self.repo, "branch", ravend.load_profile(self.repo)), ["src/child.js"])
+        self.run_cli("gate", "full")
+        self.run_cli("verify", "record", "child")
+        self.assertEqual(ravend.next_action(self.repo, "child")["action"], "ship")
+
 
 MULTI_SPEC = """---
 slug: m
