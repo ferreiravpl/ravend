@@ -174,9 +174,10 @@ def _still_open(root: Path, spec: dict) -> bool:
 def _closest_parent(root: Path, project_base: str, branches: list[str]) -> str | None:
     """The branch whose commits, beyond the project's base, this branch carries the most of."""
     best, best_count = None, 0
+    beyond_base = [f"^{ref}" for ref in _base_refs(root, project_base)]
     for candidate in branches:
         shared = git(["merge-base", "HEAD", candidate], root)
-        count = int(git(["rev-list", "--count", f"{project_base}..{shared}"], root) or 0) if shared else 0
+        count = int(git(["rev-list", "--count", shared, *beyond_base], root) or 0) if shared else 0
         if count > best_count:
             best, best_count = candidate, count
     return best
@@ -184,14 +185,17 @@ def _closest_parent(root: Path, project_base: str, branches: list[str]) -> str |
 
 # --------------------------------------------------------------------------- changes & fingerprint
 
+def _base_refs(root: Path, base: str) -> list[str]:
+    """The base branch and its copy on origin, whichever exist here: either one may be behind the other."""
+    candidates = [base] if base.startswith("origin/") else [base, f"origin/{base}"]
+    return [ref for ref in candidates if git(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], root)]
+
+
 def change_start(root: Path, base: str) -> str | None:
     """Where the branch's own change starts: its merge base with the base branch or with the base's copy on origin,
     whichever is newer. Merging origin/<base> without updating the local <base> then leaves the change as it was."""
-    refs = [base]
-    remote = f"origin/{base}"
-    if not base.startswith("origin/") and git(["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}"], root):
-        refs.append(remote)
-    return git(["merge-base", "HEAD", *refs], root)
+    refs = _base_refs(root, base)
+    return git(["merge-base", "HEAD", *refs], root) if refs else None
 
 
 def changed_files(root: Path, scope: str, profile: dict | None, since: str | None = None) -> list[str]:
@@ -224,7 +228,8 @@ def tree_fingerprint(root: Path) -> str | None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_index = Path(tmp) / "index"
             if index and Path(index).exists():
-                shutil.copyfile(index, tmp_index)
+                # copy2 keeps the mtime: git compares it with each file's to spot an edit made in the same second
+                shutil.copy2(index, tmp_index)
             env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
             if git(["add", "-A", "--", ".", *(f":(exclude,glob)**/{d}/**" for d in IDE_DIRS)], root, env=env) is None:
                 return None

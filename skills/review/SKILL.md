@@ -9,8 +9,8 @@ argument-hint: "<slug>"
 > **`--headless`**: never ask the user anything, and make your **final message exactly the JSON object in *Output*** — also when blocked or failing (use the blocked/FAIL form). The headless runner parses it.
 
 ## 1. Prepare
-- `$RV` = the Ravend CLI line printed at session start (`python3 <plugin root>/scripts/ravend.py`; none → this skill's base dir + `/../../scripts/ravend.py`). Type it as that literal absolute path, one command per Bash call — never a shell variable, `;`, `&&`, a pipe or a redirection: headless permissions refuse those. `$RV project` → `data_dir`, `base_branch`.
-- Base ref: `git merge-base HEAD <base_branch>`. Multi-repo spec (`$RV next <slug> --json` → `repos`): one base ref per repo, `git -C <repos[].abs> merge-base HEAD <that repo's base branch>` (`$RV project` run inside it).
+- `$RV` = the Ravend CLI line printed at session start (`python3 <plugin root>/scripts/ravend.py`; none → this skill's base dir + `/../../scripts/ravend.py`). Type it as that literal absolute path, one command per Bash call — never a shell variable, `;`, `&&`, a pipe or a redirection: headless permissions refuse those. `$RV project` → `data_dir`, `change_start`.
+- Base ref: `change_start`, the commit the gate also starts from (never compute it from the local base branch, which may be behind origin). Multi-repo spec (`$RV next <slug> --json` → `repos`): one base ref per repo, the `change_start` of `$RV project` run inside `repos[].abs`.
 - Integrations for `review` (`context`, `git`): the reviewer agent has no MCP access, so gather what helps here and pass it as text — e.g. callers of changed public symbols (`context`), CI checks or existing PR comments for the branch (`git`). Skip if none are chosen.
 - Comments: `$RV review comments <slug>` writes `<data_dir>/specs/<slug>/comments.md`, every comment the diff adds (all repos). Read-only data dir (sandbox) and it fails → tell the reviewer to list the added comments from the diff itself.
 - Lenses: `$RV next <slug> --json` → `lenses` (risk areas this change touches, from the local profile) and `risk` (which files). Empty → a normal review.

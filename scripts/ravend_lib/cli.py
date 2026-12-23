@@ -11,7 +11,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .core import PLUGIN_ROOT, base_branch, data_dir, ensure_dirs, git, load_profile, project_id, repo_root, save_json, state_dir
+from .core import PLUGIN_ROOT, base_branch, change_start, data_dir, ensure_dirs, git, load_profile, project_id, repo_root, save_json, state_dir
 from .ci import DEFAULT_WAIT_MINUTES, answer_reviews, ci_check, print_ci, record_ci
 from .detection import detect, sibling_repos
 from .diagnostics import doctor, print_doctor
@@ -289,9 +289,11 @@ def main(argv: list[str]) -> int:
     if args.cmd == "project":
         d = data_dir(root)
         ensure_dirs(d)
+        base = base_branch(root, load_profile(root))
         print(json.dumps({"project_id": project_id(root), "root": str(root), "data_dir": str(d),
                           "has_profile": (d / "profile.json").exists(),
-                          "base_branch": base_branch(root, load_profile(root)),
+                          "base_branch": base,
+                          "change_start": change_start(root, base),
                           "plugin_root": str(PLUGIN_ROOT),
                           "integrations": integrations(load_profile(root)),
                           "related_repos": related_repos(root, load_profile(root) or {}),

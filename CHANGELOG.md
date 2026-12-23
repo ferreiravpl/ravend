@@ -2,6 +2,12 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.21
+- Uma edição feita no mesmo segundo do commit, sem mudar o tamanho do arquivo, não passa mais despercebida: gate, verificação e review antigos não valem para o código novo.
+- Duas specs independentes que trouxeram a mesma `origin/main` não são mais tratadas como empilhadas quando a `main` local está atrasada; o PR sai contra a branch certa.
+- Review e build: o diff entregue ao reviewer começa no mesmo ponto que o gate usa, sem arquivos que vieram da `main`.
+- Num clone sem a branch base local, o gate volta a ver os commits da branch (usa a cópia do `origin`).
+
 ## 0.6.20
 - Trazer a `origin/main` para a branch sem atualizar a `main` local não faz mais o gate, o review e a lista de comentários contarem as mudanças da `main` como da spec: a mudança começa na base mais nova entre a `main` local e a do `origin`. O review aprovado continua valendo, também nos repositórios de uma spec multi-repo.
 
