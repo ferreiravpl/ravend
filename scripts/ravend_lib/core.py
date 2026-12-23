@@ -49,14 +49,24 @@ def _slug(text: str) -> str:
     return re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9._-]+", "-", text.lower())).strip("-.")
 
 
+def _remote_path(root: Path) -> str:
+    """origin as host/owner/repo, whatever the URL style; "" without a remote."""
+    remote = git(["config", "--get", "remote.origin.url"], root) or ""
+    path = re.sub(r"^[^@/]+@", "", re.sub(r"^[a-z+]+://", "", remote.strip()))
+    return re.sub(r"\.git/?$", "", path).replace(":", "/")
+
+
+def organization(root: Path) -> str | None:
+    """Owner of the repository on its host. The host is left out: an ssh alias and the https URL differ in it."""
+    parts = _remote_path(root).lower().split("/")
+    return parts[1] if len(parts) > 2 and parts[0] else None
+
+
 def project_id(root: Path) -> str:
     """Stable id shared by every clone/worktree of the same repo: derived from origin, else the git dir."""
-    remote = git(["config", "--get", "remote.origin.url"], root)
+    remote = _remote_path(root)
     if remote:
-        r = re.sub(r"^[a-z+]+://", "", remote.strip())
-        r = re.sub(r"^[^@/]+@", "", r)
-        r = re.sub(r"\.git/?$", "", r).replace(":", "/")
-        return _slug(r)
+        return _slug(remote)
     common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root) or str(root)
     base = Path(common).parent if common.endswith(".git") else Path(common)
     return f"{_slug(base.name)}-{hashlib.sha1(str(base).encode()).hexdigest()[:8]}"
@@ -174,9 +184,10 @@ def _still_open(root: Path, spec: dict) -> bool:
 def _closest_parent(root: Path, project_base: str, branches: list[str]) -> str | None:
     """The branch whose commits, beyond the project's base, this branch carries the most of."""
     best, best_count = None, 0
+    beyond_base = [f"^{ref}" for ref in _base_refs(root, project_base)]
     for candidate in branches:
         shared = git(["merge-base", "HEAD", candidate], root)
-        count = int(git(["rev-list", "--count", f"{project_base}..{shared}"], root) or 0) if shared else 0
+        count = int(git(["rev-list", "--count", shared, *beyond_base], root) or 0) if shared else 0
         if count > best_count:
             best, best_count = candidate, count
     return best
@@ -184,14 +195,17 @@ def _closest_parent(root: Path, project_base: str, branches: list[str]) -> str |
 
 # --------------------------------------------------------------------------- changes & fingerprint
 
+def _base_refs(root: Path, base: str) -> list[str]:
+    """The base branch and its copy on origin, whichever exist here: either one may be behind the other."""
+    candidates = [base] if base.startswith("origin/") else [base, f"origin/{base}"]
+    return [ref for ref in candidates if git(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], root)]
+
+
 def change_start(root: Path, base: str) -> str | None:
     """Where the branch's own change starts: its merge base with the base branch or with the base's copy on origin,
     whichever is newer. Merging origin/<base> without updating the local <base> then leaves the change as it was."""
-    refs = [base]
-    remote = f"origin/{base}"
-    if not base.startswith("origin/") and git(["rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}"], root):
-        refs.append(remote)
-    return git(["merge-base", "HEAD", *refs], root)
+    refs = _base_refs(root, base)
+    return git(["merge-base", "HEAD", *refs], root) if refs else None
 
 
 def changed_files(root: Path, scope: str, profile: dict | None, since: str | None = None) -> list[str]:
@@ -224,7 +238,8 @@ def tree_fingerprint(root: Path) -> str | None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_index = Path(tmp) / "index"
             if index and Path(index).exists():
-                shutil.copyfile(index, tmp_index)
+                # copy2 keeps the mtime: git compares it with each file's to spot an edit made in the same second
+                shutil.copy2(index, tmp_index)
             env = {**os.environ, "GIT_INDEX_FILE": str(tmp_index)}
             if git(["add", "-A", "--", ".", *(f":(exclude,glob)**/{d}/**" for d in IDE_DIRS)], root, env=env) is None:
                 return None

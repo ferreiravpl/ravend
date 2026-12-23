@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .core import (_frontmatter, _read, base_branch, change_start, changed_files, data_dir, diff_fingerprint, git, load_json, load_profile, project_id, ravend_home,
                    repo_root, save_json, state_dir, tree_fingerprint)
+from .detection import ecosystem
 from .gating import _matches
 from .mcp import integrations
 
@@ -546,6 +547,8 @@ def record_review(root: Path, slug: str, raw: dict) -> dict:
             raise FlowError(f"a conferência do orquestrador só vale para uma mudança de até {SMALL_FIX_LINES} linhas "
                             "depois de um review independente sem P0. Rode o reviewer (/ravend:review).")
         raw = {**raw, "lenses": _last_independent_review(st["reviews"]).get("lenses") or []}
+    else:
+        _require_ecosystem(root, repos, raw)
     findings = [f for f in (raw.get("findings") or []) if isinstance(f, dict)]
     blocking = sorted({f"{f.get('file', '?')} — {f.get('title', '')}" for f in findings
                        if f.get("severity") in ("P0", "P1")})
@@ -574,6 +577,18 @@ def record_review(root: Path, slug: str, raw: dict) -> dict:
         _render_review(n, verdict, findings, str(raw.get("summary") or ""), raw), encoding="utf-8")
     _save_spec_state(d, slug, st)
     return entry
+
+
+def _require_ecosystem(root: Path, repos: list[dict], raw: dict) -> None:
+    """An independent review says what it found in every other repository of the organization: a consumer nobody
+    declared as related is the one a review misses."""
+    taking_part = {r["project_id"] for r in repos}
+    expected = [r["name"] for r in ecosystem(root, load_profile(root)) if project_id(Path(r["abs"])) not in taking_part]
+    given = raw.get("ecosystem") if isinstance(raw.get("ecosystem"), dict) else {}
+    missing = [name for name in expected if not str(given.get(name) or "").strip()]
+    if missing:
+        raise FlowError(f"o review não diz o que encontrou em: {', '.join(missing)}. Procure nesses repositórios quem "
+                        'usa o que a mudança altera e registre em `"ecosystem": {"<repo>": "<o que encontrou>"}`.')
 
 
 def _handed_to_reviewer(st: dict) -> dict | None:

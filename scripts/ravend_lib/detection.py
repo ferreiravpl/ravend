@@ -5,7 +5,7 @@ import os
 import re
 from pathlib import Path
 
-from .core import SKIP_DIRS, _read, load_json, project_id, ravend_home
+from .core import SKIP_DIRS, _read, load_json, load_profile, organization, project_id, ravend_home
 
 # --------------------------------------------------------------------------- detection
 
@@ -298,3 +298,40 @@ def sibling_repos(root: Path) -> list[dict]:
         out.append({"path": str(path), "name": path.name, "project_id": pid, "has_profile": bool(profile),
                     "stacks": (profile or {}).get("stacks", [])})
     return out
+
+
+def related_repos(root: Path, profile: dict) -> list[dict]:
+    """profile.related_repos: [{"name": ..., "path": "../other-repo", "use": "..."}] — read-only references
+    (shared libraries, contracts) that live in their own repositories. Paths relative to the repo root."""
+    out = []
+    for item in profile.get("related_repos") or []:
+        item = {"path": item} if isinstance(item, str) else dict(item)
+        if not item.get("path"):
+            continue
+        path = (root / Path(item["path"]).expanduser()).resolve()
+        out.append({**item, "name": item.get("name") or path.name, "abs": str(path), "exists": path.is_dir()})
+    return out
+
+
+def ecosystem(root: Path, profile: dict | None) -> list[dict]:
+    """The repositories a change here can affect or depend on: the ones cloned next to this one that belong to the
+    same organization, plus the related ones. `relation` says what the profiles already know, from either side."""
+    own_id, owner = project_id(root), organization(root)
+    related = {r["abs"] for r in related_repos(root, profile or {}) if r["exists"]}
+    neighbours = [str(Path(r["path"]).resolve()) for r in sibling_repos(root) if r["project_id"] != own_id]
+    out = []
+    for path in sorted({*related, *neighbours}, key=lambda p: Path(p).name):
+        relation = _relation(own_id, owner, Path(path), related)
+        if relation:
+            out.append({"name": Path(path).name, "abs": path, "relation": relation})
+    return out
+
+
+def _relation(own_id: str, owner: str | None, repo: Path, related: set[str]) -> str | None:
+    if str(repo) in related:
+        return "used by this repository"
+    if own_id in {project_id(Path(r["abs"])) for r in related_repos(repo, load_profile(repo) or {}) if r["exists"]}:
+        return "uses this repository"
+    if owner and organization(repo) == owner:
+        return "organization"
+    return None

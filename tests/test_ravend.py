@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -121,6 +122,21 @@ class Gate(RepoCase):
     def test_missing_profile_returns_2(self):
         (self.data / "profile.json").unlink()
         self.assertEqual(self.run_cli("gate", "fast").returncode, 2)
+
+
+class TreeFingerprint(RepoCase):
+    def test_a_same_size_edit_in_the_second_of_the_commit_is_seen(self):
+        """git trusts size and mtime unless the entry is as recent as the index file: the edit here keeps both, as
+        two writes in one second do, and the index is read in a later second."""
+        source, index = self.repo / "src" / "sum.js", self.repo / ".git" / "index"
+        now = int(time.time()) - 5
+        os.utime(source, (now, now))
+        sh("git add -A", self.repo)
+        os.utime(index, (now, now))
+        committed = sh("git rev-parse HEAD^{tree}", self.repo).stdout.strip()
+        source.write_text(source.read_text().replace("a + b", "a - b"))
+        os.utime(source, (now, now))
+        self.assertNotEqual(ravend.tree_fingerprint(self.repo), committed)
 
 
 class IdeFiles(RepoCase):
@@ -1141,26 +1157,125 @@ class StackedSpecs(FlowBase):
         self.run_cli("verify", "record", "child")
         self.assertEqual(ravend.next_action(self.repo, "child")["action"], "review")
 
-    def test_merging_origin_main_with_a_stale_local_main_keeps_the_change_and_its_review(self):
+    def add_origin(self):
         origin = Path(self.tmp.name) / "origin.git"
         sh(f"git init -q --bare {origin} && git remote add origin {origin} && git push -q origin main", self.repo)
         profile = ravend.load_json(self.data / "profile.json")
         self.data = ravend.data_dir(self.repo)  # the project id now comes from the remote
         ravend.save_json(self.data / "profile.json", profile)
+
+    def advance_origin_main_only(self):
+        """A commit with src/other.js reaches origin/main while the local main stays behind."""
+        sh("git switch -q main", self.repo)
+        (self.repo / "src" / "other.js").write_text("export const other = 2;\n")
+        commit_all(self.repo, "other")
+        sh("git push -q origin main && git reset -q --hard HEAD~1", self.repo)
+
+    def merge_origin_main_into(self, branch):
+        sh(f"git switch -q {branch} && git -c user.email=t@t -c user.name=t merge -q --no-edit origin/main", self.repo)
+
+    def test_two_specs_that_merged_the_same_origin_main_are_not_stacked(self):
+        self.add_origin()
+        self.add_spec("one")
+        self.add_spec("two")
+        self.branch_with_file("one")
+        sh("git switch -q main", self.repo)
+        self.branch_with_file("two")
+        self.advance_origin_main_only()
+        self.merge_origin_main_into("feat/one")
+        self.merge_origin_main_into("feat/two")
+        self.assertEqual(self.base(), "main")
+
+    def test_the_reviewer_gets_the_start_the_gate_uses_and_gate_steps_keep_the_branch_name(self):
+        self.add_origin()
+        self.add_spec("child")
+        self.branch_with_file("child")
+        self.advance_origin_main_only()
+        self.merge_origin_main_into("feat/child")
+        start = json.loads(self.run_cli("project").stdout)["change_start"]
+        self.assertEqual(sh(f"git diff --name-only {start} HEAD", self.repo).stdout.split(), ["src/child.js"])
+        profile = ravend.load_json(self.data / "profile.json")
+        profile["gate"]["full"] = [{"name": "coverage", "run": "check origin/{base}"}]
+        ravend.save_json(self.data / "profile.json", profile)
+        self.assertIn("check origin/main", self.run_cli("gate", "full", "--dry-run").stdout)
+
+    def test_a_clone_without_the_local_base_still_sees_the_branch_commits(self):
+        self.add_origin()
+        profile = ravend.load_json(self.data / "profile.json")
+        ravend.save_json(self.data / "profile.json", {**profile, "git": {"base_branch": "main"}})
+        self.branch_with_file("child")
+        sh("git branch -q -D main", self.repo)
+        self.assertEqual(ravend.changed_files(self.repo, "branch", ravend.load_profile(self.repo)), ["src/child.js"])
+
+    def test_merging_origin_main_with_a_stale_local_main_keeps_the_change_and_its_review(self):
+        self.add_origin()
         self.add_spec("child")
         self.branch_with_file("child")
         self.run_cli("gate", "full")
         self.run_cli("verify", "record", "child")
         self.run_cli("review", "record", "child", stdin='{"verdict": "APPROVED", "findings": []}')
-        sh("git switch -q main", self.repo)
-        (self.repo / "src" / "other.js").write_text("export const other = 2;\n")
-        commit_all(self.repo, "other")
-        sh("git push -q origin main && git reset -q --hard HEAD~1", self.repo)
-        sh("git switch -q feat/child && git -c user.email=t@t -c user.name=t merge -q --no-edit origin/main", self.repo)
+        self.advance_origin_main_only()
+        self.merge_origin_main_into("feat/child")
         self.assertEqual(ravend.changed_files(self.repo, "branch", ravend.load_profile(self.repo)), ["src/child.js"])
         self.run_cli("gate", "full")
         self.run_cli("verify", "record", "child")
         self.assertEqual(ravend.next_action(self.repo, "child")["action"], "ship")
+
+
+class Ecosystem(FlowBase):
+    """Repositories of the same organization cloned next to this one."""
+
+    def setUp(self):
+        super().setUp()
+        sh("git remote add origin git@github.com:acme/shop.git", self.repo)
+        profile = ravend.load_json(self.data / "profile.json")
+        self.data = ravend.data_dir(self.repo)  # the project id now comes from the remote
+        ravend.save_json(self.data / "profile.json", profile)
+        self.billing = self.neighbour("billing", "https://github.com/acme/billing.git")
+
+    def neighbour(self, name, url):
+        path = Path(self.tmp.name) / name
+        path.mkdir()
+        sh(f"git init -q -b main && git remote add origin {url}", path)
+        return path
+
+    def ecosystem(self):
+        return {r["name"]: r["relation"] for r in ravend.ecosystem(self.repo, ravend.load_profile(self.repo))}
+
+    def record(self, **extra):
+        return self.run_cli("review", "record", "s", stdin=json.dumps({"findings": [], **extra}))
+
+    def test_only_repos_of_the_organization_count_and_another_clone_of_this_one_does_not(self):
+        self.neighbour("personal", "https://github.com/someone/personal.git")
+        self.neighbour("shop-copy", "https://github.com/acme/shop.git")
+        (Path(self.tmp.name) / "notes").mkdir()
+        self.assertEqual(self.ecosystem(), {"billing": "organization"})
+
+    def test_the_relation_comes_from_either_profile(self):
+        ravend.save_json(ravend.data_dir(self.billing) / "profile.json", {"related_repos": [{"path": "../repo"}]})
+        self.assertEqual(self.ecosystem(), {"billing": "uses this repository"})
+        profile = ravend.load_json(self.data / "profile.json")
+        ravend.save_json(self.data / "profile.json", {**profile, "related_repos": ["../billing"]})
+        self.assertEqual(self.ecosystem(), {"billing": "used by this repository"})
+
+    def test_a_related_repo_of_another_organization_counts(self):
+        self.neighbour("vendor", "https://github.com/other/vendor.git")
+        profile = ravend.load_json(self.data / "profile.json")
+        ravend.save_json(self.data / "profile.json", {**profile, "related_repos": ["../vendor", "../missing"]})
+        self.assertEqual(self.ecosystem(), {"billing": "organization", "vendor": "used by this repository"})
+
+    def test_a_review_that_skipped_a_repo_is_refused(self):
+        self.write_spec()
+        refused = self.record()
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("billing", refused.stderr)
+        self.assertEqual(self.record(ecosystem={"billing": " "}).returncode, 2)
+        self.assertEqual(self.record(ecosystem={"billing": "no reference to receiptLine"}).returncode, 0)
+
+    def test_the_session_starts_knowing_the_organization(self):
+        out = self.hook("session-start").stdout
+        self.assertIn("billing", out)
+        self.assertIn("organization", out)
 
 
 MULTI_SPEC = """---
