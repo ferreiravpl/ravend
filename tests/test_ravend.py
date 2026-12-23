@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import ravend_lib as ravend  # noqa: E402
@@ -781,6 +782,36 @@ class RiskAndCI(FlowBase):
         self.pr(state="MERGED", checks=[])
         self.cli("ci", "s")
         self.assertEqual(self.nxt()["action"], "done")
+
+    def test_a_push_whose_checks_github_did_not_create_yet_is_not_green(self):
+        green = self.shipped_with_green_ci()
+        self.pr(checks=[])
+        res = self.cli("ci", "s")
+        self.assertIn("ainda rodando", res.stdout)
+        self.assertEqual(self.nxt()["action"], "ci")
+        self.pr(checks=green)
+        self.cli("ci", "s")
+        self.assertIn("CI verde", self.nxt()["message"])
+
+    def test_a_pr_without_checks_stops_waiting_after_the_grace_period_and_says_so(self):
+        self.shipped_with_green_ci()
+        self.pr(checks=[])
+        self.cli("ci", "s")
+        res = self.cli("ci", "s", RAVEND_CI_GRACE="0")  # counted from the first time, also without --wait
+        self.assertIn("sem checks", res.stdout)
+        info = self.nxt()
+        self.assertEqual(info["action"], "merge")
+        self.assertNotIn("verde", info["message"])
+
+    def test_waiting_covers_the_time_until_the_checks_appear(self):
+        green = self.shipped_with_green_ci()
+        self.pr(checks=[])
+        empty = json.loads(self.pr_json.read_text())
+        reads = [json.dumps(empty), json.dumps({**empty, "statusCheckRollup": green})]
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(ravend.ci, "_gh", side_effect=[(0, r) for r in reads]) as gh:
+            entry = ravend.ci_check(self.repo, "s", 1)
+        self.assertEqual((entry["state"], gh.call_count), ("pass", 2))
 
     def test_a_human_review_on_the_pushed_code_is_a_fix_round_that_goes_through_verify_and_review(self):
         green = self.shipped_with_green_ci()

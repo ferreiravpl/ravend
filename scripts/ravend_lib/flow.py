@@ -829,7 +829,8 @@ def _after_pr(root: Path, slug: str, pr: str, records: list, max_rounds: int, ou
     if last.get("pr_state") == "MERGED":
         return out("done", f"PR mergeado: {pr}", pr=pr)
     if _ci_ok(last):
-        return out("merge", f"CI verde no PR. O merge é seu: {pr}", None, pr=pr)
+        ci = "O PR não tem checks de CI." if last.get("no_checks_since") else "CI verde no PR."
+        return out("merge", f"{ci} O merge é seu: {pr}", None, pr=pr)
     fails = _trailing(records, lambda e: not _ci_ok(e) and e.get("state") != "pending")
     problem = "CI vermelho: " + "; ".join(last.get("failed") or ["checks falharam"])
     if fails > max_rounds:

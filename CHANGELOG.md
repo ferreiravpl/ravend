@@ -2,6 +2,9 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.23
+- CI do PR: logo depois do push, enquanto o GitHub ainda não criou os checks, o Ravend espera em vez de dizer "CI verde". Um PR que continua sem checks depois de 2 minutos é tratado como repositório sem CI, e a mensagem diz isso.
+
 ## 0.6.22
 - O Ravend considera todos os repositórios da organização clonados ao lado deste, declarados como relacionados ou não: a sessão já começa sabendo quais são e quem usa este aqui.
 - Review: procura em cada um deles quem depende do que a mudança altera (não só contratos), e o registro é recusado se algum ficar de fora.
