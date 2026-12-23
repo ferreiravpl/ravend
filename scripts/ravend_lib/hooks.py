@@ -15,6 +15,7 @@ from pathlib import Path
 from .core import DEFAULT_PROTECTED, PLUGIN_ROOT, _read, data_dir, load_json, load_profile, project_id, repo_root, save_json, state_dir, tree_fingerprint
 from .gating import _matches, _relative_to_cwd, gate
 from .mcp import integrations
+from .detection import ecosystem, related_repos
 from .flow import approved_repos, is_multi, next_action, spec_file, spec_on_branch, spec_repos, specs_status
 from .diagnostics import UPDATE_COMMAND, available_update
 
@@ -86,6 +87,14 @@ def hook_session_start(inp: dict) -> int:
         out.append("related repositories (read-only here: read their code/contracts, never edit them): " + " · ".join(
             f"{r['name']}={r['abs']}{'' if r['exists'] else ' (missing)'}" + (f" ({r['use']})" if r.get("use") else "")
             for r in related))
+    others = [r for r in ecosystem(root, profile) if r["relation"] != "used by this repository"]
+    if others:
+        out.append("this repository is one part of a system; other repositories of the organization cloned here: "
+                   + " · ".join(f"{r['name']}={r['abs']}" + (" (uses this one)" if r["relation"] == "uses this repository"
+                                                              else "") for r in others)
+                   + ". Before planning, judging or changing anything another repository can see (API, event, file "
+                   "format, shared library, configuration, name, default), look for who reads or depends on it in all "
+                   "of them, related ones included — their default branch and open PRs, not only the working copy.")
     risk = [a.get("name", "?") for a in profile.get("risk") or [] if isinstance(a, dict)]
     if risk:
         out.append(f"risk areas (need approval + review lenses, see `next`): {', '.join(risk)}")
@@ -163,19 +172,6 @@ def _deny(reason: str) -> int:
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}))
     return 0
-
-
-def related_repos(root: Path, profile: dict) -> list[dict]:
-    """profile.related_repos: [{"name": ..., "path": "../other-repo", "use": "..."}] — read-only references
-    (shared libraries, contracts) that live in their own repositories. Paths relative to the repo root."""
-    out = []
-    for item in profile.get("related_repos") or []:
-        item = {"path": item} if isinstance(item, str) else dict(item)
-        if not item.get("path"):
-            continue
-        path = (root / Path(item["path"]).expanduser()).resolve()
-        out.append({**item, "name": item.get("name") or path.name, "abs": str(path), "exists": path.is_dir()})
-    return out
 
 
 def _agent(inp: dict) -> str:

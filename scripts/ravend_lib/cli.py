@@ -13,12 +13,12 @@ from pathlib import Path
 
 from .core import PLUGIN_ROOT, base_branch, change_start, data_dir, ensure_dirs, git, load_profile, project_id, repo_root, save_json, state_dir
 from .ci import DEFAULT_WAIT_MINUTES, answer_reviews, ci_check, print_ci, record_ci
-from .detection import detect, sibling_repos
+from .detection import detect, ecosystem, related_repos, sibling_repos
 from .diagnostics import doctor, print_doctor
 from .flow import (FlowError, _set_frontmatter, _verify_ok, approve_spec, approved_repos, comments_report, mark_task_done,
                    next_action, print_next, record_review, record_verify, set_spec_status, ship_spec, spec_file, status)
 from .gating import _apps, _http_ok, app_start, app_stop, gate
-from .hooks import _hook_input, hook_post_edit, hook_pre_command, hook_pre_edit, hook_session_start, hook_stop, related_repos
+from .hooks import _hook_input, hook_post_edit, hook_pre_command, hook_pre_edit, hook_session_start, hook_stop
 from .mcp import ROLES, STAGES, integrations, mcp_servers
 
 CLI_SHIM = """#!/usr/bin/env python3
@@ -297,6 +297,7 @@ def main(argv: list[str]) -> int:
                           "plugin_root": str(PLUGIN_ROOT),
                           "integrations": integrations(load_profile(root)),
                           "related_repos": related_repos(root, load_profile(root) or {}),
+                          "ecosystem": ecosystem(root, load_profile(root)),
                           "risk": (load_profile(root) or {}).get("risk") or [],
                           "siblings": sibling_repos(root)}, indent=2, ensure_ascii=False))
         return 0

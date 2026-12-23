@@ -37,7 +37,7 @@ Location: `<data_dir>/profile.json` (local to the developer, never committed). R
     {"name": "pagamentos", "paths": ["**/payment/**"], "lenses": ["money", "concurrency"]},
     {"name": "infra", "paths": ["*.tf", "chart/**", ".github/workflows/*"], "lenses": ["infra"]}
   ],
-  "related_repos": [                                // read-only context (edits blocked); paths relative to this repo
+  "related_repos": [                                // read-only context (edits blocked), consumed by or consuming this repo; relative paths
     {"name": "contracts", "path": "../contracts", "use": "event records and golden fixtures"}
   ],
   "ci": {"wait_minutes": 30},                       // how long `ravend ci --wait` / `ravend auto --pr` follow the PR checks

@@ -2,6 +2,11 @@
 
 Uma linha por mudança, da versão mais nova para a mais antiga. É o que o aviso de atualização mostra; os detalhes ficam na descrição de cada PR.
 
+## 0.6.22
+- O Ravend considera todos os repositórios da organização clonados ao lado deste, declarados como relacionados ou não: a sessão já começa sabendo quais são e quem usa este aqui.
+- Review: procura em cada um deles quem depende do que a mudança altera (não só contratos), e o registro é recusado se algum ficar de fora.
+- Spec: diz quem mais é afetado pela mudança, em qualquer tamanho de spec.
+
 ## 0.6.21
 - Uma edição feita no mesmo segundo do commit, sem mudar o tamanho do arquivo, não passa mais despercebida: gate, verificação e review antigos não valem para o código novo.
 - Duas specs independentes que trouxeram a mesma `origin/main` não são mais tratadas como empilhadas quando a `main` local está atrasada; o PR sai contra a branch certa.

@@ -1222,6 +1222,62 @@ class StackedSpecs(FlowBase):
         self.assertEqual(ravend.next_action(self.repo, "child")["action"], "ship")
 
 
+class Ecosystem(FlowBase):
+    """Repositories of the same organization cloned next to this one."""
+
+    def setUp(self):
+        super().setUp()
+        sh("git remote add origin git@github.com:acme/shop.git", self.repo)
+        profile = ravend.load_json(self.data / "profile.json")
+        self.data = ravend.data_dir(self.repo)  # the project id now comes from the remote
+        ravend.save_json(self.data / "profile.json", profile)
+        self.billing = self.neighbour("billing", "https://github.com/acme/billing.git")
+
+    def neighbour(self, name, url):
+        path = Path(self.tmp.name) / name
+        path.mkdir()
+        sh(f"git init -q -b main && git remote add origin {url}", path)
+        return path
+
+    def ecosystem(self):
+        return {r["name"]: r["relation"] for r in ravend.ecosystem(self.repo, ravend.load_profile(self.repo))}
+
+    def record(self, **extra):
+        return self.run_cli("review", "record", "s", stdin=json.dumps({"findings": [], **extra}))
+
+    def test_only_repos_of_the_organization_count_and_another_clone_of_this_one_does_not(self):
+        self.neighbour("personal", "https://github.com/someone/personal.git")
+        self.neighbour("shop-copy", "https://github.com/acme/shop.git")
+        (Path(self.tmp.name) / "notes").mkdir()
+        self.assertEqual(self.ecosystem(), {"billing": "organization"})
+
+    def test_the_relation_comes_from_either_profile(self):
+        ravend.save_json(ravend.data_dir(self.billing) / "profile.json", {"related_repos": [{"path": "../repo"}]})
+        self.assertEqual(self.ecosystem(), {"billing": "uses this repository"})
+        profile = ravend.load_json(self.data / "profile.json")
+        ravend.save_json(self.data / "profile.json", {**profile, "related_repos": ["../billing"]})
+        self.assertEqual(self.ecosystem(), {"billing": "used by this repository"})
+
+    def test_a_related_repo_of_another_organization_counts(self):
+        self.neighbour("vendor", "https://github.com/other/vendor.git")
+        profile = ravend.load_json(self.data / "profile.json")
+        ravend.save_json(self.data / "profile.json", {**profile, "related_repos": ["../vendor", "../missing"]})
+        self.assertEqual(self.ecosystem(), {"billing": "organization", "vendor": "used by this repository"})
+
+    def test_a_review_that_skipped_a_repo_is_refused(self):
+        self.write_spec()
+        refused = self.record()
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("billing", refused.stderr)
+        self.assertEqual(self.record(ecosystem={"billing": " "}).returncode, 2)
+        self.assertEqual(self.record(ecosystem={"billing": "no reference to receiptLine"}).returncode, 0)
+
+    def test_the_session_starts_knowing_the_organization(self):
+        out = self.hook("session-start").stdout
+        self.assertIn("billing", out)
+        self.assertIn("organization", out)
+
+
 MULTI_SPEC = """---
 slug: m
 title: multi

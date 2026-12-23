@@ -49,14 +49,24 @@ def _slug(text: str) -> str:
     return re.sub(r"-{2,}", "-", re.sub(r"[^a-z0-9._-]+", "-", text.lower())).strip("-.")
 
 
+def _remote_path(root: Path) -> str:
+    """origin as host/owner/repo, whatever the URL style; "" without a remote."""
+    remote = git(["config", "--get", "remote.origin.url"], root) or ""
+    path = re.sub(r"^[^@/]+@", "", re.sub(r"^[a-z+]+://", "", remote.strip()))
+    return re.sub(r"\.git/?$", "", path).replace(":", "/")
+
+
+def organization(root: Path) -> str | None:
+    """Owner of the repository on its host. The host is left out: an ssh alias and the https URL differ in it."""
+    parts = _remote_path(root).lower().split("/")
+    return parts[1] if len(parts) > 2 and parts[0] else None
+
+
 def project_id(root: Path) -> str:
     """Stable id shared by every clone/worktree of the same repo: derived from origin, else the git dir."""
-    remote = git(["config", "--get", "remote.origin.url"], root)
+    remote = _remote_path(root)
     if remote:
-        r = re.sub(r"^[a-z+]+://", "", remote.strip())
-        r = re.sub(r"^[^@/]+@", "", r)
-        r = re.sub(r"\.git/?$", "", r).replace(":", "/")
-        return _slug(r)
+        return _slug(remote)
     common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root) or str(root)
     base = Path(common).parent if common.endswith(".git") else Path(common)
     return f"{_slug(base.name)}-{hashlib.sha1(str(base).encode()).hexdigest()[:8]}"
