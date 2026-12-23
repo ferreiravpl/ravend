@@ -16,6 +16,7 @@ from .flow import FlowError, _require_spec, _save_spec_state, set_spec_status, s
 from .gating import failure_excerpt
 
 DEFAULT_WAIT_MINUTES = 30
+NO_CHECKS_GRACE_SECONDS = 120
 PASS_CONCLUSIONS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 RUN_RE = re.compile(r"/actions/runs/(\d+)")
 
@@ -100,12 +101,23 @@ def _failed_logs(root: Path, failed: list[dict], tail: int) -> list[str]:
     return paths
 
 
+def _no_checks_since(root: Path, slug: str, head: str) -> float:
+    """When this commit was first read without any check. GitHub creates them some seconds after the push, so no
+    check only means "this repository has none" after a grace period."""
+    records = spec_state(data_dir(root), slug)["ci"]
+    known = records[-1].get("no_checks_since") if records and records[-1].get("head") == head else None
+    return known or time.time()
+
+
 def record_ci(root: Path, slug: str, state: str, head: str | None, failed: list[str], logs: list[str],
-              pr_state: str = "OPEN", reviews: list[dict] | None = None) -> dict:
+              pr_state: str = "OPEN", reviews: list[dict] | None = None,
+              no_checks_since: float | None = None) -> dict:
     d = data_dir(root)
     _require_spec(d, slug)
     entry = {"head": head, "state": state, "failed": failed, "logs": logs, "pr_state": pr_state,
              "reviews": reviews or [], "at": datetime.now().isoformat(timespec="seconds")}
+    if no_checks_since:
+        entry["no_checks_since"] = no_checks_since
     st = spec_state(d, slug)
     if st["ci"] and st["ci"][-1].get("head") == head:
         st["ci"][-1] = entry  # same commit checked again (pending → final): one record per commit
@@ -130,25 +142,34 @@ def ci_check(root: Path, slug: str, wait_minutes: float | None = None) -> dict:
     profile = load_profile(root) or {}
     tail = int((profile.get("gate") or {}).get("tail_lines", 60))
     interval = float(os.environ.get("RAVEND_CI_INTERVAL", "30"))
+    grace = float(os.environ.get("RAVEND_CI_GRACE", NO_CHECKS_GRACE_SECONDS))
     deadline = time.time() + 60 * (wait_minutes or 0)
+    since = None
     while True:
         code, out = _gh(["pr", "view", pr, "--json", "state,headRefOid,statusCheckRollup,url,author,reviews"], root)
         if code != 0:
             raise FlowError(f"não foi possível ler o PR {pr}: {out.strip()[:300]}")
         data = json.loads(out)
-        state, failed = classify(data.get("statusCheckRollup") or [])
+        head = data.get("headRefOid") or git(["rev-parse", "HEAD"], root)
+        checks = data.get("statusCheckRollup") or []
+        state, failed = classify(checks)
+        since = None if checks else since or _no_checks_since(root, slug, head)
+        if since and time.time() - since < grace:
+            state = "pending"
         if state != "pending" or data.get("state") != "OPEN" or time.time() >= deadline:
             break
         time.sleep(interval)
     logs = _failed_logs(root, failed, tail) if state == "fail" else []
     reviews = pending_reviews(data, spec_state(data_dir(root), slug).get("reviews_answered") or [])
-    return record_ci(root, slug, state, data.get("headRefOid") or git(["rev-parse", "HEAD"], root),
+    return record_ci(root, slug, state, head,
                      [f"{f['name']}: {f['url']}" if f.get("url") else f["name"] for f in failed], logs,
-                     data.get("state") or "OPEN", reviews)
+                     data.get("state") or "OPEN", reviews, since)
 
 
 def print_ci(entry: dict) -> None:
     label = {"pass": "verde", "fail": "VERMELHO", "pending": "ainda rodando"}.get(entry["state"], entry["state"])
+    if entry["state"] == "pass" and entry.get("no_checks_since"):
+        label = "sem checks neste PR"
     print(f"[ravend] CI {label} · commit {str(entry.get('head'))[:10]} · PR {entry.get('pr_state', '?')}")
     for f in entry.get("failed", []):
         print(f"  ✗ {f}")
